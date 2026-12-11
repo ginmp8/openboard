@@ -142,14 +142,16 @@ public sealed class Presenter
         };
 
         PointerEventHandler? backdropHandler = null;
+        UIElement? backdropTarget = null;
         dialog.Opened += (_, _) =>
         {
-            if (backdropHandler is not null) return;
-            var card = FindNamedDescendant(dialog, "BackgroundElement");
-            if (card is null) return;
+            if (backdropHandler is not null || dialog.XamlRoot is not { } root) return;
+            var card = FindNamedDescendant(dialog, "BackgroundElement") ?? (FrameworkElement)dialog;
+            var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(root);
+            backdropTarget = popups.FirstOrDefault()?.Child ?? dialog;
             backdropHandler = (_, e) =>
             {
-                if (dialog.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 1) return;
+                if (dialog.XamlRoot is { } xamlRoot && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 1) return;
                 if (canBackdropDismiss is not null && !canBackdropDismiss()) return;
                 var point = e.GetCurrentPoint(card).Position;
                 var inside = point.X >= 0 && point.Y >= 0 && point.X <= card.ActualWidth && point.Y <= card.ActualHeight;
@@ -157,13 +159,14 @@ public sealed class Presenter
                 e.Handled = true;
                 dialog.Hide();
             };
-            dialog.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
+            backdropTarget.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
         };
         dialog.Closed += (_, _) =>
         {
-            if (backdropHandler is null) return;
-            dialog.RemoveHandler(UIElement.PointerPressedEvent, backdropHandler);
+            if (backdropHandler is null || backdropTarget is null) return;
+            backdropTarget.RemoveHandler(UIElement.PointerPressedEvent, backdropHandler);
             backdropHandler = null;
+            backdropTarget = null;
         };
     }
 
