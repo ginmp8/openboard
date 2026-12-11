@@ -133,25 +133,26 @@ public sealed class Presenter
 
     private static void AttachDismissHandlers(ContentDialog dialog, Func<bool>? canBackdropDismiss)
     {
+        var basePopupCount = 2;
         dialog.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Escape) return;
-            if (dialog.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 1) return;
+            if (dialog.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > basePopupCount) return;
             e.Handled = true;
             dialog.Hide();
         };
 
         PointerEventHandler? backdropHandler = null;
-        UIElement? backdropTarget = null;
+        var hookedTargets = new List<UIElement>();
         dialog.Opened += (_, _) =>
         {
             if (backdropHandler is not null || dialog.XamlRoot is not { } root) return;
             var card = FindNamedDescendant(dialog, "BackgroundElement") ?? (FrameworkElement)dialog;
             var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(root);
-            backdropTarget = popups.FirstOrDefault()?.Child ?? dialog;
+            basePopupCount = Math.Max(1, popups.Count);
             backdropHandler = (_, e) =>
             {
-                if (dialog.XamlRoot is { } xamlRoot && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 1) return;
+                if (dialog.XamlRoot is { } xamlRoot && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > basePopupCount) return;
                 if (canBackdropDismiss is not null && !canBackdropDismiss()) return;
                 var point = e.GetCurrentPoint(card).Position;
                 var inside = point.X >= 0 && point.Y >= 0 && point.X <= card.ActualWidth && point.Y <= card.ActualHeight;
@@ -159,14 +160,29 @@ public sealed class Presenter
                 e.Handled = true;
                 dialog.Hide();
             };
-            backdropTarget.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
+            foreach (var popup in popups)
+            {
+                if (popup.Child is { } child && !hookedTargets.Contains(child))
+                {
+                    child.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
+                    hookedTargets.Add(child);
+                }
+            }
+            if (root.Content is { } rootContent && !hookedTargets.Contains(rootContent))
+            {
+                rootContent.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
+                hookedTargets.Add(rootContent);
+            }
         };
         dialog.Closed += (_, _) =>
         {
-            if (backdropHandler is null || backdropTarget is null) return;
-            backdropTarget.RemoveHandler(UIElement.PointerPressedEvent, backdropHandler);
+            if (backdropHandler is null) return;
+            foreach (var target in hookedTargets)
+            {
+                target.RemoveHandler(UIElement.PointerPressedEvent, backdropHandler);
+            }
+            hookedTargets.Clear();
             backdropHandler = null;
-            backdropTarget = null;
         };
     }
 
