@@ -1,6 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using OpenBoard.Core;
+using Windows.System;
 
 namespace OpenBoard.App;
 
@@ -83,6 +86,12 @@ public sealed class Presenter
     private async void Show(ContentDialog dialog, string key)
     {
         Prepare(dialog);
+        var kind = key.Split(':')[0];
+        var isDestructive = kind is "delete-project" or "delete-lane" or "delete-task";
+        if (!isDestructive)
+        {
+            AttachDismissHandlers(dialog, dialog.Tag as Func<bool>);
+        }
         current = dialog;
         shownKey = key;
         try
@@ -120,6 +129,54 @@ public sealed class Presenter
         dialog.XamlRoot = shell.Root.XamlRoot;
         dialog.RequestedTheme = shell.Root.ActualTheme;
         dialog.Style ??= (Style)Application.Current.Resources["DefaultContentDialogStyle"];
+    }
+
+    private static void AttachDismissHandlers(ContentDialog dialog, Func<bool>? canBackdropDismiss)
+    {
+        dialog.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Escape) return;
+            if (dialog.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 1) return;
+            e.Handled = true;
+            dialog.Hide();
+        };
+
+        PointerEventHandler? backdropHandler = null;
+        dialog.Opened += (_, _) =>
+        {
+            if (backdropHandler is not null) return;
+            var card = FindNamedDescendant(dialog, "BackgroundElement");
+            if (card is null) return;
+            backdropHandler = (_, e) =>
+            {
+                if (dialog.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 1) return;
+                if (canBackdropDismiss is not null && !canBackdropDismiss()) return;
+                var point = e.GetCurrentPoint(card).Position;
+                var inside = point.X >= 0 && point.Y >= 0 && point.X <= card.ActualWidth && point.Y <= card.ActualHeight;
+                if (inside) return;
+                e.Handled = true;
+                dialog.Hide();
+            };
+            dialog.AddHandler(UIElement.PointerPressedEvent, backdropHandler, true);
+        };
+        dialog.Closed += (_, _) =>
+        {
+            if (backdropHandler is null) return;
+            dialog.RemoveHandler(UIElement.PointerPressedEvent, backdropHandler);
+            backdropHandler = null;
+        };
+    }
+
+    private static FrameworkElement? FindNamedDescendant(DependencyObject root, string name)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement element && element.Name == name) return element;
+            if (FindNamedDescendant(child, name) is { } found) return found;
+        }
+        return null;
     }
 
     public async Task<ContentDialogResult> ShowDialog(ContentDialog dialog)
