@@ -6,6 +6,11 @@ let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().pa
 let rustCoreLibrary = "\(packageRoot)/core/target/release/libopenboard_core.a"
 // Release builds optimize for size; build.sh retries with -O if a compiler crashes on that.
 let releaseOptimization = ProcessInfo.processInfo.environment["OPENBOARD_SWIFT_OPTIMIZE"] ?? "-Osize"
+// Swift 6.2.4 emits incomplete DWARF 5 name indexes (including KeyPath entries),
+// which fail dsymutil's input verification. DWARF 4 keeps full, valid debug info.
+let debugInfoSettings: [SwiftSetting] = [
+    .unsafeFlags(["-dwarf-version=4"], .when(platforms: [.macOS])),
+]
 
 let package = Package(
     name: "OpenBoard",
@@ -39,5 +44,11 @@ let package = Package(
             ]
         ),
         .testTarget(name: "OpenBoardTests", dependencies: ["OpenBoard"]),
+        .testTarget(name: "DebugSymbolsTests", dependencies: ["OpenBoard"]),
     ]
 )
+
+// Apply after declaring targets so new test targets cannot silently retain DWARF 5.
+for target in package.targets where [.regular, .executable, .test].contains(target.type) {
+    target.swiftSettings = (target.swiftSettings ?? []) + debugInfoSettings
+}
