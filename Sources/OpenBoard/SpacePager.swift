@@ -7,10 +7,10 @@ import SwiftUI
 /// project too. The model's current project is the page at `offset`; the neighbor page sits one
 /// sidebar width to its left or right.
 ///
-/// The content area switches projects near the end of a slide, when the page has only a few points left
-/// to travel: switching rebuilds the board, and doing that early would drop frames while the page moves
-/// fast. The pages keep their own anchor until the spring has fully settled, and only then become the
-/// new project's page at offset zero, so nothing on screen jumps.
+/// The content area switches projects halfway through a slide's time, when the page has only about an
+/// eighth of the way left to travel: switching rebuilds the board, and doing that earlier would drop
+/// frames while the page moves fast. The pages keep their own anchor until the spring has fully settled,
+/// and only then become the new project's page at offset zero, so nothing on screen jumps.
 ///
 /// Only small views read `offset` (the pages and the theme backgrounds), so a scroll event redraws
 /// those and nothing else.
@@ -47,11 +47,11 @@ final class SpacePager {
     /// Release and snap-back take a set time however fast the fingers moved, so even a flick shows the
     /// whole slide. The more of the page is left to travel, the longer it takes.
     static func slideDuration(remaining fraction: CGFloat) -> Double {
-        0.32 + 0.25 * Double(fraction.clamped(to: 0...1))
+        0.2 + 0.12 * Double(fraction.clamped(to: 0...1))
     }
 
     /// A click or shortcut slides the whole width.
-    static let clickDuration = 0.42
+    static let clickDuration = 0.26
 
     static func slide(duration: Double) -> Animation {
         .timingCurve(0.3, 0.55, 0.25, 1, duration: duration)
@@ -229,7 +229,7 @@ final class SpacePager {
         }
     }
 
-    /// Glides the neighbor into place. The content area switches when the page is almost there; the
+    /// Glides the neighbor into place. The content area switches when the page is most of the way there; the
     /// pages hand over once the spring has settled.
     private func slide(to target: String, model: AppModel, duration: Double = SpacePager.clickDuration) {
         if anchorID == nil {
@@ -243,7 +243,7 @@ final class SpacePager {
             offset = -neighborSide * width
             leadingID = target
         }
-        after(duration * 0.78, generation: sliding) {
+        after(duration * 0.5, generation: sliding) {
             guard self.pendingTarget == target, target != Self.draftID else { return }
             self.withoutAnimation { model.destination = .project(target) }
         }
