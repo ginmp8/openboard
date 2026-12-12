@@ -562,10 +562,22 @@ public sealed class BoardView
             return;
         }
         string? laneId = null;
+        var bestDistance = double.MaxValue;
         foreach (var (id, view) in laneViews)
         {
             var bounds = view.Column.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, view.Column.ActualWidth, view.Column.ActualHeight));
-            if (bounds.Contains(position)) laneId = id;
+            if (position.X >= bounds.Left - LaneSpacing / 2 && position.X <= bounds.Right + LaneSpacing / 2)
+            {
+                laneId = id;
+                break;
+            }
+            var centerX = bounds.Left + bounds.Width / 2;
+            var distance = Math.Abs(position.X - centerX);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                laneId = id;
+            }
         }
         if (laneId is null)
         {
@@ -631,8 +643,28 @@ public sealed class BoardView
     {
         var bounds = scroll.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, scroll.ActualWidth, scroll.ActualHeight));
         if (!bounds.Contains(position)) return;
-        if (position.X < bounds.Left + EdgeZone) scroll.ChangeView(Math.Max(0, scroll.HorizontalOffset - EdgeStep), null, null, true);
-        else if (position.X > bounds.Right - EdgeZone) scroll.ChangeView(scroll.HorizontalOffset + EdgeStep, null, null, true);
+        if (position.X < bounds.Left + EdgeZone)
+        {
+            var ratio = Math.Clamp((bounds.Left + EdgeZone - position.X) / EdgeZone, 0.25, 1.5);
+            scroll.ChangeView(Math.Max(0, scroll.HorizontalOffset - EdgeStep * ratio), null, null, true);
+        }
+        else if (position.X > bounds.Right - EdgeZone)
+        {
+            var ratio = Math.Clamp((position.X - (bounds.Right - EdgeZone)) / EdgeZone, 0.25, 1.5);
+            scroll.ChangeView(scroll.HorizontalOffset + EdgeStep * ratio, null, null, true);
+        }
+        if (drag?.TargetLane is { } laneId && laneViews.TryGetValue(laneId, out var laneView))
+        {
+            var laneBounds = laneView.Scroll.TransformToVisual(shell.Overlay).TransformBounds(new Rect(0, 0, laneView.Scroll.ActualWidth, laneView.Scroll.ActualHeight));
+            if (position.Y < laneBounds.Top + EdgeZone)
+            {
+                laneView.Scroll.ChangeView(null, Math.Max(0, laneView.Scroll.VerticalOffset - EdgeStep), null, true);
+            }
+            else if (position.Y > laneBounds.Bottom - EdgeZone)
+            {
+                laneView.Scroll.ChangeView(null, laneView.Scroll.VerticalOffset + EdgeStep, null, true);
+            }
+        }
     }
 
     private void Release(PointerRoutedEventArgs e)
