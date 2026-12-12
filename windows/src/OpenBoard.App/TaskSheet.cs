@@ -170,6 +170,9 @@ public static class TaskSheet
             isEditing ? null : createsMore);
         content.Width = 772;
         content.KeyboardAccelerators.Add(save);
+        dialog.Tag = new Func<bool>(() =>
+            string.Equals(title.Text.Trim(), source.Title.Trim(), StringComparison.Ordinal) &&
+            string.Equals(notes.Text.Trim(), source.Notes.Trim(), StringComparison.Ordinal));
         dialog.Content = content;
         return dialog;
     }
