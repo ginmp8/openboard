@@ -14,8 +14,11 @@ let package = Package(
         .target(
             name: "OpenBoardCoreFFI",
             linkerSettings: [
-                // A full path, not -l: the same folder also holds the .dylib, which the linker would prefer.
-                .unsafeFlags([rustCoreLibrary]),
+                // Use the static archive, not the adjacent dylib. Its Rust implementation
+                // symbols are private to this image; XCTest bundles must not export them.
+                // Otherwise unused rusqlite APIs retain references to newer SQLite symbols.
+                .unsafeFlags(["-Xlinker", "-load_hidden", "-Xlinker", rustCoreLibrary,
+                              "-Xlinker", "-dead_strip"], .when(platforms: [.macOS])),
                 .linkedLibrary("iconv"),
                 // The core uses the system's SQLite (see core/Cargo.toml).
                 .linkedLibrary("sqlite3"),
