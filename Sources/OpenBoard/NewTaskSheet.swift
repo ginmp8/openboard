@@ -107,6 +107,8 @@ struct NewTaskSheet: View {
                 }
             }
 
+            TaskCommitFields(model: model, projectID: draft.projectID, commitID: $draft.commitID, commitDate: $draft.commitDate)
+
             Divider()
             HStack {
                 if !isEditing {
@@ -150,6 +152,8 @@ struct NewTaskSheet: View {
         if createsMore {
             draft.title = ""
             draft.notes = ""
+            draft.commitID = nil
+            draft.commitDate = nil
             focused = .title
         } else {
             dismiss()

@@ -348,6 +348,41 @@ impl ProjectStore {
         db::tasks_in_project(&self.connection(), &project_id)
     }
 
+    /// Repository paths belong to this machine and are deliberately excluded from exports.
+    pub fn project_repository(&self, project_id: String) -> Result<Option<String>, CoreError> {
+        let connection = self.connection();
+        db::project(&connection, &project_id)?;
+        let mut statement = connection.prepare("SELECT path FROM project_repository WHERE project_id = ?1")?;
+        let mut rows = statement.query([project_id])?;
+        Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
+    }
+
+    pub fn set_project_repository(&self, project_id: String, path: Option<String>) -> Result<(), CoreError> {
+        let path = path.filter(|p| !p.trim().is_empty()).map(|p| crate::git::repository(p.trim())).transpose()?;
+        let connection = self.connection();
+        db::project(&connection, &project_id)?;
+        if let Some(path) = path {
+            connection.execute("INSERT INTO project_repository(project_id, path) VALUES (?1, ?2) ON CONFLICT(project_id) DO UPDATE SET path=excluded.path", [&project_id, &path])?;
+        } else {
+            connection.execute("DELETE FROM project_repository WHERE project_id = ?1", [project_id])?;
+        }
+        Ok(())
+    }
+
+    pub fn commit_details(&self, project_id: String, id: String) -> Result<crate::CommitDetails, CoreError> {
+        let path = self
+            .project_repository(project_id)?
+            .ok_or_else(|| CoreError::invalid("Link a local Git repository in Project Settings first."))?;
+        crate::git::details(&path, &id)
+    }
+
+    pub fn resolve_commit(&self, project_id: String, id: String) -> Result<crate::GitCommit, CoreError> {
+        let path = self
+            .project_repository(project_id)?
+            .ok_or_else(|| CoreError::invalid("Link a local Git repository in Project Settings first."))?;
+        crate::git::resolve(&path, id.trim())
+    }
+
     /// Adds a task to the top or the bottom of `lane_id` and gives it the project's next number.
     pub fn create_task(&self, lane_id: String, title: String, at_top: bool) -> Result<TaskItem, CoreError> {
         let title = required_text(&title, "Task title")?;
@@ -368,6 +403,8 @@ impl ProjectStore {
             sort_order: 0,
             created_at: db::now_millis(),
             completed_at: None,
+            commit_id: None,
+            commit_date: None,
             label_ids: Vec::new(),
             kind: TaskKind::Task,
             cycle_id: None,
@@ -391,42 +428,10 @@ impl ProjectStore {
         Ok(created)
     }
 
-    /// Saves title, notes, type, priority, due date, cycle, and module. Lanes change through `move_task`,
+    /// Saves title, notes, type, priority, due date, commit metadata, cycle, and module. Lanes change through `move_task`,
     /// labels through `set_task_labels`.
     pub fn update_task(&self, task: TaskItem) -> Result<TaskItem, CoreError> {
-        let title = required_text(&task.title, "Task title")?;
-        if let Some(due_date) = &task.due_date {
-            validate_date(due_date)?;
-        }
-        let mut connection = self.connection();
-        // Read and write in one transaction: a save from the app must not put back a lane, status,
-        // or claim an agent changed after the app read the task.
-        let transaction = connection.transaction()?;
-        let saved = db::task(&transaction, &task.id)?;
-        if let Some(cycle_id) = &task.cycle_id
-            && db::cycle(&transaction, cycle_id)?.project_id != saved.project_id
-        {
-            return Err(CoreError::invalid("A task can only join a cycle of its own project."));
-        }
-        if let Some(module_id) = &task.module_id
-            && db::module(&transaction, module_id)?.project_id != saved.project_id
-        {
-            return Err(CoreError::invalid("A task can only join a module of its own project."));
-        }
-        let edited = TaskItem {
-            title,
-            notes: task.notes,
-            kind: task.kind,
-            priority: task.priority,
-            due_date: task.due_date,
-            cycle_id: task.cycle_id,
-            module_id: task.module_id,
-            ..saved.clone()
-        };
-        db::upsert_task(&transaction, &edited)?;
-        record_edits(&transaction, &saved, &edited)?;
-        transaction.commit()?;
-        Ok(edited)
+        self.update_task_fields(task, true)
     }
 
     pub fn search(&self, query: String, limit: u32) -> Result<SearchResults, CoreError> {
@@ -790,6 +795,64 @@ impl ProjectStore {
 }
 
 impl ProjectStore {
+    pub(crate) fn update_task_fields(&self, task: TaskItem, update_commit: bool) -> Result<TaskItem, CoreError> {
+        let title = required_text(&task.title, "Task title")?;
+        if let Some(due_date) = &task.due_date {
+            validate_date(due_date)?;
+        }
+        let mut handle = self.connection();
+        let connection = handle.transaction()?;
+        let saved = db::task(&connection, &task.id)?;
+        let (commit_id, commit_date) = if !update_commit {
+            (saved.commit_id.clone(), saved.commit_date.clone())
+        } else if task.commit_id == saved.commit_id {
+            // A timestamp is derived from Git, never edited independently.
+            if task.commit_date != saved.commit_date {
+                return Err(CoreError::invalid(
+                    "Commit timestamps are read-only; change the commit ID to link another commit.",
+                ));
+            }
+            (saved.commit_id.clone(), saved.commit_date.clone())
+        } else if let Some(id) = task.commit_id.as_deref().filter(|id| !id.is_empty()) {
+            let path: String = connection
+                .query_row("SELECT path FROM project_repository WHERE project_id = ?1", [&saved.project_id], |row| {
+                    row.get(0)
+                })
+                .map_err(|_| CoreError::invalid("Link a local Git repository in Project Settings first."))?;
+            let commit = crate::git::resolve(&path, id)?;
+            (Some(commit.id), Some(commit.timestamp))
+        } else {
+            (None, None)
+        };
+
+        if let Some(cycle_id) = &task.cycle_id
+            && db::cycle(&connection, cycle_id)?.project_id != saved.project_id
+        {
+            return Err(CoreError::invalid("A task can only join a cycle of its own project."));
+        }
+        if let Some(module_id) = &task.module_id
+            && db::module(&connection, module_id)?.project_id != saved.project_id
+        {
+            return Err(CoreError::invalid("A task can only join a module of its own project."));
+        }
+        let edited = TaskItem {
+            title,
+            notes: task.notes,
+            kind: task.kind,
+            priority: task.priority,
+            due_date: task.due_date,
+            commit_id,
+            commit_date,
+            cycle_id: task.cycle_id,
+            module_id: task.module_id,
+            ..saved.clone()
+        };
+        db::upsert_task(&connection, &edited)?;
+        record_edits(&connection, &saved, &edited)?;
+        connection.commit()?;
+        Ok(edited)
+    }
+
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -852,6 +915,13 @@ fn record_edits(connection: &Connection, saved: &TaskItem, edited: &TaskItem) ->
             saved.due_date.as_deref().unwrap_or(""),
             edited.due_date.as_deref().unwrap_or(""),
         )?;
+    }
+    for (field, old, new) in
+        [("commit ID", &saved.commit_id, &edited.commit_id), ("commit date", &saved.commit_date, &edited.commit_date)]
+    {
+        if old != new {
+            record(connection, id, field, old.as_deref().unwrap_or(""), new.as_deref().unwrap_or(""))?;
+        }
     }
     if saved.module_id != edited.module_id {
         let name = |id: &Option<String>| {
@@ -993,6 +1063,51 @@ mod tests {
 
     fn lane_names(store: &ProjectStore, project: &Project) -> Vec<String> {
         store.lanes(project.id.clone()).unwrap().into_iter().map(|lane| lane.name).collect()
+    }
+
+    #[test]
+    fn git_reference_is_immutable_offline_and_survives_export() {
+        let store = store();
+        let project = store.create_project("Test".into()).unwrap();
+        let (path, id) = crate::git::test_repository();
+        store.set_project_repository(project.id.clone(), Some(path.clone())).unwrap();
+        let mut task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Ship".into(), false).unwrap();
+        let claimed = store.claim_task(task.id.clone(), "agent".into(), None, false).unwrap();
+        task.commit_id = Some(id[..7].into());
+        task = store.update_task(task).unwrap();
+        assert_eq!(task.agent_claim, claimed.agent_claim);
+        assert_eq!(store.tasks(project.id.clone()).unwrap()[0].agent_claim, claimed.agent_claim);
+        store.release_task(task.id.clone(), Some(claimed.agent), Some(claimed.agent_claim)).unwrap();
+        assert_eq!(task.commit_id.as_deref(), Some(id.as_str()));
+        assert_eq!(task.commit_date.as_deref(), Some("2026-12-06T12:34:56+05:30"));
+        let mut legacy: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
+        legacy["version"] = 9.into();
+        let old_task = legacy["tasks"][0].as_object_mut().unwrap();
+        old_task.remove("commit_id");
+        old_task.remove("commit_date");
+        store.import_json(legacy.to_string(), ImportMode::Merge).unwrap();
+        let merged = store.tasks(project.id.clone()).unwrap().remove(0);
+        assert_eq!(merged.commit_id, task.commit_id);
+        assert_eq!(merged.commit_date, task.commit_date);
+        let mut forged = task.clone();
+        forged.commit_date = Some("2020-01-01T00:00:00+00:00".into());
+        assert!(store.update_task(forged).is_err());
+        store.set_project_repository(project.id.clone(), None).unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+        task.title = "Still editable offline".into();
+        task = store.update_task(task).unwrap();
+        let done = store.set_task_status(task.id.clone(), TaskStatus::Done).unwrap();
+        assert_eq!(done.commit_date, task.commit_date);
+        let imported = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        imported.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(imported.tasks(project.id.clone()).unwrap()[0], done);
+        assert!(imported.project_repository(project.id).unwrap().is_none());
+        let mut cleared = done;
+        cleared.commit_id = None;
+        let cleared = store.update_task(cleared).unwrap();
+        assert!(cleared.commit_date.is_none());
+        let history = store.task_history(task.id).unwrap();
+        assert_eq!(history.iter().filter(|change| change.field == "commit ID").count(), 2);
     }
 
     #[test]

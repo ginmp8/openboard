@@ -112,6 +112,12 @@ struct AppCommands: Commands {
             }
             .disabled(model?.projects.isEmpty ?? true)
             Divider()
+            Button(model?.defaults.bool(forKey: SettingKey.showCommitDate) == false ? "Show Commit Date" : "Hide Commit Date") {
+                guard let model else { return }
+                model.defaults.set(!model.defaults.bool(forKey: SettingKey.showCommitDate), forKey: SettingKey.showCommitDate)
+            }
+            .keyboardShortcut("d", modifiers: [.command, .option])
+            .disabled(model == nil)
             Button(model?.showsPageFrame == false ? "Show Page Frame" : "Hide Page Frame") { model?.showsPageFrame.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(model == nil)
@@ -122,6 +128,16 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Task") {
+            Button("Open Commit") {
+                if let task = selectedTask, let id = task.commitId { model?.openCommit(projectID: task.projectId, id: id) }
+            }
+            .keyboardShortcut("o", modifiers: [.command, .option])
+            .disabled(selectedTask?.commitId == nil || model?.taskDraft != nil)
+            Button("Copy Full Commit ID") {
+                if let id = selectedTask?.commitId { CommitIDPresentation.copy(id) }
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(selectedTask?.commitId == nil || model?.taskDraft != nil)
             Button("Open…") { if let model, let selectedTask { model.openInSheet(selectedTask) } }
                 .keyboardShortcut("o")
                 .disabled(selectedTask == nil)

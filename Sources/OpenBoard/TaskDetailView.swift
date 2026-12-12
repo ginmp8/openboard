@@ -68,9 +68,9 @@ struct TaskDetailView: View {
     let model: AppModel
     let task: TaskItem
     @ViewState private var draft: TaskItem
-    /// Title and notes save when you pause, press Return, click ✓, or leave the field, not per key.
+    /// Title, notes, and commit ID save when you pause, press Return, click ✓, or leave the field, not per key.
     @ViewState private var pendingTextSave: Task<Void, Never>?
-    /// How long typing must pause before the title or notes save on their own.
+    /// How long typing must pause before text fields save on their own.
     private static let typingPause = Duration.seconds(2)
 
     init(model: AppModel, task: TaskItem) {
@@ -165,6 +165,12 @@ struct TaskDetailView: View {
                 }
 
                 GlassGroup {
+                    TaskCommitFields(model: model, projectID: task.projectId,
+                                     commitID: $draft.commitId, commitDate: $draft.commitDate,
+                                     completedAt: task.completedAt, onSubmit: saveText)
+                }
+
+                GlassGroup {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Notes")
@@ -180,21 +186,6 @@ struct TaskDetailView: View {
                     }
                     .padding(12)
                 }
-
-                GlassGroup {
-                    VStack(spacing: 6) {
-                        LabeledContent("Created", value: Self.timestamp(task.createdAt))
-                        if let updated = model.history(of: task).first?.at, updated > task.createdAt + 1000 {
-                            LabeledContent("Updated", value: Self.timestamp(updated))
-                        }
-                        if let completedAt = task.completedAt {
-                            LabeledContent("Completed", value: Self.timestamp(completedAt))
-                        }
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(12)
-                }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -206,6 +197,8 @@ struct TaskDetailView: View {
             var others = draft
             others.title = task.title
             others.notes = task.notes
+            others.commitId = task.commitId
+            others.commitDate = task.commitDate
             if others != task { saveText() } else { saveTextAfterPause() }
         }
         .onDisappear(perform: saveText)
@@ -224,6 +217,8 @@ struct TaskDetailView: View {
             var next = new
             if draft.title != old.title { next.title = draft.title }
             if draft.notes != old.notes { next.notes = draft.notes }
+            if draft.commitId != old.commitId,
+               !(new.commitId?.hasPrefix(draft.commitId ?? "") ?? false) { next.commitId = draft.commitId }
             if next != draft { draft = next }
         }
     }
@@ -255,13 +250,18 @@ struct TaskDetailView: View {
         pendingTextSave = Task {
             try? await Task.sleep(for: Self.typingPause)
             guard !Task.isCancelled else { return }
-            model.save(draft)
+            saveText()
         }
     }
 
     private func saveText() {
         pendingTextSave?.cancel()
         pendingTextSave = nil
+        if let id = draft.commitId, draft.commitDate == nil {
+            guard let resolved = model.attempt({ try model.store.resolveCommit(projectId: draft.projectId, id: id) }) else { return }
+            draft.commitId = resolved.id
+            draft.commitDate = resolved.timestamp
+        }
         model.save(draft)
     }
 
@@ -374,7 +374,8 @@ private struct ChangeRow: View {
         case "status": "circle.dashed"
         case "type": "square.grid.2x2"
         case "priority": "cellularbars"
-        case "due date": "calendar"
+        case "due date", "commit date": "calendar"
+        case "commit ID": "number"
         case "module": "shippingbox"
         case "labels": "tag"
         case "archived": "archivebox"
@@ -425,7 +426,12 @@ private struct ChangeRow: View {
     }
 
     private func value(_ text: String, isOld: Bool) -> some View {
-        Text(text.isEmpty ? "None" : text)
+        Text(text.isEmpty ? "None" : (change.field == "commit ID" ? CommitIDPresentation.short(text) : text))
+            .contextMenu {
+                if change.field == "commit ID", !text.isEmpty {
+                    Button("Copy Full Commit ID") { CommitIDPresentation.copy(text) }
+                }
+            }
             .lineLimit(change.field == "notes" ? 4 : 2)
             .foregroundStyle(isOld ? .secondary : .primary)
             .strikethrough(isOld && !text.isEmpty, color: .secondary)
@@ -499,19 +505,21 @@ private struct SaveTextButton: View {
 }
 
 /// A property line in the task panel: icon and name on the left, its control on the right.
-private struct PropertyRow<Control: View>: View {
+struct PropertyRow<Control: View>: View {
     let title: String
     let symbol: String
+    var icon: AnyView?
     var isLast = false
     var wraps = false
     @ViewBuilder let control: () -> Control
 
     init(
-        _ title: String, symbol: String, isLast: Bool = false, wraps: Bool = false,
+        _ title: String, symbol: String, icon: AnyView? = nil, isLast: Bool = false, wraps: Bool = false,
         @ViewBuilder control: @escaping () -> Control
     ) {
         self.title = title
         self.symbol = symbol
+        self.icon = icon
         self.isLast = isLast
         self.wraps = wraps
         self.control = control
@@ -519,9 +527,11 @@ private struct PropertyRow<Control: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
+            Group {
+                if let icon { icon } else { Image(systemName: symbol) }
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 18)
             Text(title)
                 .fixedSize(horizontal: wraps, vertical: false)
             Spacer(minLength: 8)

@@ -82,6 +82,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             isFullScreen = false
         }
+        .sheet(item: $model.commitBeingViewed) { commit in
+            CommitDetailSheet(commit: commit)
+        }
         .sheet(item: $model.taskDraft) { draft in
             NewTaskSheet(model: model, draft: draft)
         }

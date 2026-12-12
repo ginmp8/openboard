@@ -200,7 +200,12 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
         "create_task" => to_json(store.create_task(a.get("lane_id")?, a.get("title")?, a.get("at_top")?)),
-        "update_task" => to_json(store.update_task(a.get::<TaskItem>("task")?)),
+        "update_task" => {
+            // Older clients (including the Windows UI) do not serialize commit fields.
+            // Omission preserves the stored reference; explicit null still unlinks it.
+            let update_commit = args.get("task").and_then(|task| task.get("commit_id")).is_some();
+            to_json(store.update_task_fields(a.get::<TaskItem>("task")?, update_commit))
+        }
         "move_task" => to_json(store.move_task(a.get("id")?, a.get("lane_id")?, a.get("index")?)),
         "set_task_status" => to_json(store.set_task_status(a.get("id")?, a.get::<TaskStatus>("status")?)),
         "delete_task" => to_json(store.delete_task(a.get("id")?)),
@@ -317,6 +322,32 @@ mod tests {
     fn ok(answer: Value) -> Value {
         assert!(answer.get("error").is_none(), "unexpected error: {answer}");
         answer["ok"].clone()
+    }
+
+    #[test]
+    fn legacy_task_updates_preserve_commit_metadata_but_explicit_null_clears_it() {
+        let store = ProjectStore::open(":memory:".into()).unwrap();
+        let project = store.create_project("Git bridge".into()).unwrap();
+        let lane = store.lanes(project.id.clone()).unwrap().remove(0);
+        let (path, id) = crate::git::test_repository();
+        store.set_project_repository(project.id.clone(), Some(path.clone())).unwrap();
+        let mut task = store.create_task(lane.id, "Before".into(), false).unwrap();
+        task.commit_id = Some(id);
+        let saved = store.update_task(task).unwrap();
+        store.set_project_repository(project.id, None).unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+        let mut legacy = json!(saved);
+        legacy.as_object_mut().unwrap().remove("commit_id");
+        legacy.as_object_mut().unwrap().remove("commit_date");
+        legacy["title"] = json!("Edited by Windows");
+        let updated = ok(call(&store, "update_task", &json!({"task": legacy})));
+        assert_eq!(updated["title"], "Edited by Windows");
+        assert_eq!(updated["commit_id"], json!(saved.commit_id));
+        assert_eq!(updated["commit_date"], json!(saved.commit_date));
+        legacy["commit_id"] = Value::Null;
+        let cleared = ok(call(&store, "update_task", &json!({"task": legacy})));
+        assert!(cleared["commit_id"].is_null());
+        assert!(cleared["commit_date"].is_null());
     }
 
     #[test]

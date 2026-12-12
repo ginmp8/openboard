@@ -33,6 +33,12 @@ enum SnapshotRunner {
             await checkNativeDragRelease(model: model, window: window, output: output)
             return
         }
+        if ProcessInfo.processInfo.environment["APP_SNAPSHOT_COMMIT"] == "1" {
+            await captureCommitMetadata(model: model, window: window, output: output)
+            NSApp.terminate(nil)
+            return
+        }
+
         var pages = [SnapshotPage(name: "home", destination: .home)]
         if let project = model.projects.first {
             let destination = Destination.project(project.id)
@@ -1223,6 +1229,82 @@ enum SnapshotRunner {
               let task = model.tasks.first(where: { $0.status == .todo && $0.projectId == lane.projectId })
         else { return nil }
         return DraggedTask(taskID: task.id, height: 96, target: DropTarget(laneID: lane.id, slot: 1))
+    }
+
+    private static func captureCommitMetadata(model: AppModel, window: NSWindow, output: URL) async {
+        guard let project = model.projects.first, var task = model.tasks.first else { return }
+        model.destination = .project(project.id)
+        model.projectTab = .workItems
+        guard let repository = ProcessInfo.processInfo.environment["APP_COMMIT_REPOSITORY"],
+              let id = ProcessInfo.processInfo.environment["APP_COMMIT_ID"] else { return }
+        do { try model.store.setProjectRepository(projectId: project.id, path: repository) }
+        catch { log("COMMIT repository failed: \(error)"); return }
+        await captureSheets(window: window, output: output) {
+            model.projectBeingEdited = project
+        } dismiss: {
+            model.projectBeingEdited = nil
+        } name: { "commit-settings-\($0)" }
+        task.commitId = id
+        task.commitDate = nil
+        model.save(task)
+        model.setStatus(.done, of: task)
+        model.selectedTaskID = task.id
+        for visible in [true, false] {
+            model.defaults.set(visible, forKey: SettingKey.showCommitDate)
+            for (mode, appearance) in modes {
+                NSApp.appearance = NSAppearance(named: appearance)
+                try? await Task.sleep(for: .milliseconds(800))
+                capture(window, to: output.appending(path: "commit-\(visible ? "shown" : "hidden")-\(mode).png"))
+            }
+        }
+        model.defaults.set(true, forKey: SettingKey.showCommitDate)
+        let clipboard = NSPasteboard.withUniqueName()
+        CommitIDPresentation.copy(id, to: clipboard)
+        log("COMMIT copied full hash=\(clipboard.string(forType: .string) == id)")
+        clipboard.releaseGlobally()
+        func commitField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.placeholderString == "Add commit…" { return field }
+            return view.subviews.lazy.compactMap { commitField(in: $0) }.first
+        }
+        if let root = window.contentView, let field = commitField(in: root) {
+            log("COMMIT short display=\(field.stringValue == String(id.prefix(7)))")
+            log("COMMIT click-to-copy field=\(!field.isEditable)")
+            field.isEditable = true
+            field.isSelectable = true
+            window.makeFirstResponder(field)
+            log("COMMIT editing full hash=\(field.currentEditor()?.string == id)")
+            window.makeFirstResponder(nil)
+            field.isEditable = false
+            field.isSelectable = false
+        }
+        if let saved = model.tasks.first(where: { $0.id == task.id }) {
+            log("COMMIT hidden date retained=\(saved.commitDate != nil), completed=\(saved.completedAt != nil)")
+            var draft = TaskDraft(editing: saved)
+            draft.commitID = id
+            log("COMMIT sheet save=\(model.apply(draft))")
+            draft.editingTaskID = nil
+            draft.commitID = "invalid"
+            let before = model.tasks.count
+            let accepted = model.create(draft)
+            log("COMMIT invalid create rejected=\(!accepted && model.tasks.count == before)")
+            model.errorMessage = nil
+            model.openInSheet(model.tasks.first(where: { $0.id == task.id }) ?? saved)
+            try? await Task.sleep(for: .milliseconds(800))
+            if let sheet = window.attachedSheet {
+                capture(sheet, to: output.appending(path: "commit-sheet-dark.png"))
+            }
+            model.taskDraft = nil
+            try? await Task.sleep(for: .milliseconds(300))
+            model.defaults.set(CommitDestination.openboard.rawValue, forKey: SettingKey.commitDestination)
+            model.openCommit(projectID: project.id, id: id)
+            try? await Task.sleep(for: .milliseconds(800))
+            log("COMMIT viewer resolved=\(model.commitBeingViewed?.id == id)")
+            if let sheet = window.attachedSheet {
+                capture(sheet, to: output.appending(path: "commit-viewer-dark.png"))
+            }
+            model.commitBeingViewed = nil
+            try? await Task.sleep(for: .milliseconds(300))
+        }
     }
 
     private static func firstInProgressTask(in model: AppModel) -> TaskItem? {

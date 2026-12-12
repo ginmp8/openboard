@@ -10,6 +10,8 @@ enum SettingKey {
     static let showTaskID = "showTaskID"
     static let showPriority = "showPriority"
     static let showDueDate = "showDueDate"
+    static let commitDestination = "commitDestination"
+    static let showCommitDate = "showCommitDate"
     static let showLabels = "showLabels"
     static let showModule = "showModule"
     static let showBacklogColumn = "showBacklogColumn"
@@ -45,6 +47,8 @@ enum SettingKey {
             showTaskID: true,
             showPriority: true,
             showDueDate: true,
+            showCommitDate: true,
+            commitDestination: CommitDestination.openboard.rawValue,
             showLabels: true,
             showModule: true,
             showBacklogColumn: true,
@@ -263,5 +267,17 @@ struct Themed: ViewModifier {
         content
             .tint(accent.color)
             .onChange(of: appearance, initial: true) { NSApp.appearance = appearance.nsAppearance }
+    }
+}
+
+enum CommitDestination: String, CaseIterable, Identifiable {
+    case openboard, github, gitnav
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .openboard: "OpenBoard"
+        case .github: "GitHub"
+        case .gitnav: "GitNav"
+        }
     }
 }

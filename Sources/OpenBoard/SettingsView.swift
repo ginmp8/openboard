@@ -127,6 +127,7 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
+    @AppStorage(SettingKey.commitDestination) private var commitDestination: CommitDestination = .openboard
     @AppStorage(SettingKey.launchPage) private var launchPage: LaunchPage = .lastProject
     @AppStorage(SettingKey.newTaskPosition) private var newTaskPosition: NewTaskPosition = .bottom
     @AppStorage(SettingKey.confirmDeletes) private var confirmDeletes = true
@@ -141,6 +142,10 @@ private struct GeneralSettings: View {
                 ForEach(NewTaskPosition.allCases) { Text($0.title).tag($0) }
             }
             .settingAnchor(.newTaskPosition)
+            Picker(SettingEntry.commitDestination.title, selection: $commitDestination) {
+                ForEach(CommitDestination.allCases) { Text($0.title).tag($0) }
+            }
+            .settingAnchor(.commitDestination)
             Toggle(SettingEntry.confirmDeletes.title, isOn: $confirmDeletes)
                 .settingAnchor(.confirmDeletes)
         }

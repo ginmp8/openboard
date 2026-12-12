@@ -82,6 +82,9 @@ extension SettingEntry {
     static let newTaskPosition = SettingEntry(
         id: SettingKey.newTaskPosition, pane: .general, title: "Add new tasks to the",
         keywords: "new work item task position order " + options(NewTaskPosition.self, \.title))
+    static let commitDestination = SettingEntry(
+        id: SettingKey.commitDestination, pane: .general, title: "Open commits in",
+        keywords: "git repository github gitnav viewer")
     static let confirmDeletes = SettingEntry(
         id: SettingKey.confirmDeletes, pane: .general, title: "Ask before deleting tasks",
         keywords: "confirm delete warning alert")
@@ -175,7 +178,7 @@ extension SettingEntry {
     static let all: [SettingEntry] = SettingsTab.allCases.map { pane in
         SettingEntry(id: paneID(pane), pane: pane, title: "\(pane.title) Settings", keywords: "preferences")
     } + [
-        launchPage, newTaskPosition, confirmDeletes,
+        launchPage, newTaskPosition, commitDestination, confirmDeletes,
         appearance, accent, interfaceStyle, density, pageFrame, pageFrameWidth, pageCornerRadius, pageFrameInFullScreen,
         sidebarAutoHides, themeTint, swipeBetweenProjects, sidebarShowsPlanning,
         cardStyle, showTaskID, showPriority, showLabels, showDueDate, showModule, showBacklogColumn, doneWindow,

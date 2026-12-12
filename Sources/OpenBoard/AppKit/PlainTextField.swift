@@ -13,6 +13,11 @@ struct PlainTextField: NSViewRepresentable {
     var wraps = false
     /// Takes the keyboard as soon as it is in the window.
     var focusesOnAppear = false
+    /// Optional compact presentation while unfocused; editing always uses the full bound text.
+    var displayText: String?
+    var isEditable = true
+    var alignment: NSTextAlignment = .natural
+    var onActivate: () -> Void = {}
     var onSubmit: () -> Void = {}
     var onMove: ((Int) -> Void)?
     var onCancel: (() -> Void)?
@@ -20,6 +25,8 @@ struct PlainTextField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
+        field.isEditable = isEditable
+        field.isSelectable = isEditable
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -36,11 +43,25 @@ struct PlainTextField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {
         context.coordinator.parent = self
+        let startsEditing = !field.isEditable && isEditable
+        field.isEditable = isEditable
+        field.isSelectable = isEditable
+        field.alignment = alignment
+        field.onActivate = onActivate
+        if startsEditing {
+            DispatchQueue.main.async { [weak field] in
+                guard let field else { return }
+                field.window?.makeFirstResponder(field)
+            }
+        }
         field.font = font
         field.placeholderString = placeholder
         field.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
-        if field.stringValue != text {
-            field.stringValue = text
+        field.fullText = text
+        field.restingText = displayText ?? text
+        let shown = field.currentEditor() == nil ? field.restingText : text
+        if field.stringValue != shown {
+            field.stringValue = shown
             field.invalidateIntrinsicContentSize()
         }
     }
@@ -58,6 +79,20 @@ struct PlainTextField: NSViewRepresentable {
 
     final class Field: NSTextField {
         var focusesOnAppear = false
+        var onActivate: () -> Void = {}
+        override var acceptsFirstResponder: Bool { isEditable }
+        override func mouseDown(with event: NSEvent) {
+            if isEditable { super.mouseDown(with: event) } else { onActivate() }
+        }
+        var fullText = ""
+        var restingText = ""
+
+        override func becomeFirstResponder() -> Bool {
+            stringValue = fullText
+            let accepted = super.becomeFirstResponder()
+            if !accepted { stringValue = restingText }
+            return accepted
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -76,12 +111,16 @@ struct PlainTextField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
+            (field as? Field)?.fullText = field.stringValue
             parent.text = field.stringValue
             if parent.wraps { field.invalidateIntrinsicContentSize() }
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {
             parent.onEndEditing()
+            if let field = notification.object as? Field {
+                field.stringValue = parent.displayText ?? parent.text
+            }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

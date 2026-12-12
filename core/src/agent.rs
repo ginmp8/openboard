@@ -36,6 +36,11 @@ pub struct Tool {
 /// in the app. The command has `delete` with `--yes`.
 pub const TOOLS: &[Tool] = &[
     Tool {
+        name: "set_project_repository",
+        description: "Link a project's local Git working tree. Empty path unlinks; resolved task commits remain intact. Paths are local and not exported.",
+        schema: || json!({"type":"object", "properties":{"project":{"type":"string"}, "path":{"type":"string"}}, "required":["project","path"]}),
+    },
+    Tool {
         name: "list_projects",
         description: "List the projects with their keys (WEB in WEB-12), task counts, lanes, labels, and modules.",
         schema: || json!({ "type": "object", "properties": {} }),
@@ -90,6 +95,7 @@ pub const TOOLS: &[Tool] = &[
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                     "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
+                    "commit_id": { "type": "string", "description": "Abbreviated/full hexadecimal Git object ID; empty clears" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
@@ -113,6 +119,7 @@ pub const TOOLS: &[Tool] = &[
                     "priority": { "type": "string", "enum": ["none", "low", "medium", "high", "urgent"] },
                     "type": { "type": "string", "enum": ["task", "bug", "feature", "improvement"] },
                     "due": { "type": "string", "description": "YYYY-MM-DD, or empty to clear" },
+                    "commit_id": { "type": "string", "description": "Abbreviated/full hexadecimal Git object ID; empty clears" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
@@ -172,6 +179,12 @@ pub const TOOLS: &[Tool] = &[
 pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value, CoreError> {
     let args = Args(args.as_object().cloned().unwrap_or_default());
     match tool {
+        "set_project_repository" => {
+            let project = project_by_key(store, &args.required("project")?)?;
+            let path = args.text("path").ok_or_else(|| CoreError::invalid("path is required (empty unlinks)"))?;
+            store.set_project_repository(project.id.clone(), Some(path))?;
+            Ok(json!({"project":project.key, "repository":store.project_repository(project.id)?}))
+        }
         "list_projects" => list_projects(store),
         "list_tasks" => list_tasks(store, &args),
         "get_task" => get_task(store, &args),
@@ -257,6 +270,8 @@ impl Context {
             "type": task.kind.as_str(),
             "priority": task.priority.as_str(),
             "due": task.due_date,
+            "commit_id": task.commit_id,
+            "commit_date": task.commit_date,
             "labels": task.label_ids.iter()
                 .filter_map(|id| self.labels.iter().find(|label| &label.id == id).map(|label| label.name.clone()))
                 .collect::<Vec<_>>(),
@@ -405,6 +420,7 @@ fn list_projects(store: &ProjectStore) -> Result<Value, CoreError> {
         projects.push(json!({
             "key": context.project.key,
             "name": context.project.name,
+            "repository": store.project_repository(context.project.id.clone())?,
             "open_tasks": open,
             "done_tasks": tasks.len() - open,
             "lanes": context.lanes.iter().map(|lane| json!({ "name": lane.name, "status": lane.status.as_str() })).collect::<Vec<_>>(),
@@ -500,12 +516,21 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         crate::model::validate_date(due)?;
     }
 
+    let commit_id = args.text("commit_id").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    if args.0.contains_key("commit_date") {
+        return Err(CoreError::invalid("Commit date is read-only and resolved from Git."));
+    }
+    let resolved = commit_id.map(|id| store.resolve_commit(context.project.id.clone(), id)).transpose()?;
+    let commit_id = resolved.as_ref().map(|c| c.id.clone());
+    let commit_date = resolved.map(|c| c.timestamp);
     let created = store.create_task(lane.id.clone(), args.required("title")?, args.flag("top"))?;
     let task = TaskItem {
         notes: args.text("notes").unwrap_or_default(),
         priority: priority.unwrap_or(created.priority),
         kind: kind.unwrap_or(created.kind),
         due_date: due,
+        commit_id,
+        commit_date,
         module_id: module,
         ..created.clone()
     };
@@ -536,6 +561,12 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     }
     if let Some(due) = args.text("due") {
         task.due_date = if due.trim().is_empty() { None } else { Some(due.trim().to_string()) };
+    }
+    if let Some(value) = args.text("commit_id") {
+        task.commit_id = Some(value.trim().to_string()).filter(|v| !v.is_empty());
+    }
+    if args.0.contains_key("commit_date") {
+        return Err(CoreError::invalid("Commit date is read-only and resolved from Git."));
     }
     if let Some(module) = args.text("module") {
         task.module_id = context.module_id(&module)?;
@@ -725,6 +756,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 "no_due" => {
                     options.insert("due".into(), json!(""));
                 }
+                "no_commit_id" => {
+                    options.insert("commit_id".into(), json!(""));
+                }
                 "no_module" => {
                     options.insert("module".into(), json!(""));
                 }
@@ -776,6 +810,12 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "help" | "--help" | "-h" => return Ok(Command::Help),
         "mcp" => return Ok(Command::Mcp),
         "projects" => "list_projects",
+        "repository" => {
+            need(2, "repository <PROJECT> <ABSOLUTE_PATH> (empty path unlinks)")?;
+            options.insert("project".into(), json!(positional[0]));
+            options.insert("path".into(), json!(positional[1]));
+            "set_project_repository"
+        }
         "tasks" => {
             need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--agent A] [--session S] [--all]")?;
             options.insert("project".into(), json!(positional[0]));
@@ -877,6 +917,23 @@ mod tests {
 
     fn run(store: &Arc<ProjectStore>, tool: &str, args: Value) -> Result<Value, CoreError> {
         call(store, tool, &args)
+    }
+
+    #[test]
+    fn commit_resolution_precedes_creation_and_date_is_read_only() {
+        let store = store();
+        let (path, id) = crate::git::test_repository();
+        run(&store, "set_project_repository", json!({"project":"WEB", "path":path})).unwrap();
+        assert!(run(&store, "create_task", json!({"project":"WEB", "title":"Bad", "commit_id":"deadbeef"})).is_err());
+        let created =
+            run(&store, "create_task", json!({"project":"WEB", "title":"Good", "commit_id":&id[..7]})).unwrap();
+        assert_eq!(created["id"], "WEB-1");
+        assert_eq!(created["commit_id"], id);
+        assert_eq!(created["commit_date"], "2026-12-06T12:34:56+05:30");
+        assert!(run(&store, "update_task", json!({"id":"WEB-1", "commit_date":"2026-12-01"})).is_err());
+        let cleared = run(&store, "update_task", json!({"id":"WEB-1", "commit_id":""})).unwrap();
+        assert!(cleared["commit_id"].is_null() && cleared["commit_date"].is_null());
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]
@@ -1207,6 +1264,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "set_project_repository",
                 "list_projects",
                 "list_tasks",
                 "get_task",

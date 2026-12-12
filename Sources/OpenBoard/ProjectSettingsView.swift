@@ -1,3 +1,4 @@
+import AppKit
 import OpenBoardCore
 import SwiftUI
 
@@ -5,6 +6,7 @@ import SwiftUI
 struct ProjectSettingsView: View {
     let model: AppModel
     @ViewState private var draft: Project
+    @ViewState private var repositoryPath = ""
     @ViewState private var newLabelName = ""
     @ViewState private var newLabelColor = "blue"
     @Environment(\.dismiss) private var dismiss
@@ -12,6 +14,7 @@ struct ProjectSettingsView: View {
     init(model: AppModel, project: Project) {
         self.model = model
         _draft = State(initialValue: project)
+        _repositoryPath = State(initialValue: (try? model.store.projectRepository(projectId: project.id)) ?? "")
     }
 
     private var labels: [TaskLabel] {
@@ -40,6 +43,17 @@ struct ProjectSettingsView: View {
                         .lineLimit(2...4)
                 }
 
+                Section("Git repository") {
+                    TextField("Local path", text: $repositoryPath, prompt: Text("/path/to/repository"))
+                    HStack {
+                        Button("Choose Folder…", action: chooseRepository)
+                        Spacer()
+                        Button("Unlink") { repositoryPath = "" }.disabled(repositoryPath.isEmpty)
+                    }
+                    Text("Commit IDs resolve against this working tree. Git supplies the full hash and read-only committer timestamp.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 Section("Icon") {
                     IconPicker(icon: $draft.icon)
                         .padding(-12)
@@ -49,7 +63,7 @@ struct ProjectSettingsView: View {
                 Section {
                     LabeledContent("Theme") {
                         Button("Edit Theme…") {
-                            if model.updateProject(draft) {
+                            if saveProject() {
                                 dismiss()
                                 model.editTheme(of: draft)
                             }
@@ -85,13 +99,29 @@ struct ProjectSettingsView: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if model.updateProject(draft) { dismiss() }
+                    if saveProject() { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
             }
             .padding(16)
         }
         .frame(width: 520, height: 660)
+    }
+
+    private func saveProject() -> Bool {
+        guard model.attempt({
+            try model.store.setProjectRepository(projectId: draft.id, path: repositoryPath.isEmpty ? nil : repositoryPath)
+            return true
+        }) == true else { return false }
+        return model.updateProject(draft)
+    }
+
+    private func chooseRepository() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { repositoryPath = url.path }
     }
 
     private func addLabel() {

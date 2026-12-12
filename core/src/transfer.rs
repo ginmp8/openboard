@@ -14,11 +14,11 @@ use crate::model::{
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
-/// version 9 the agent that holds a task.
+/// version 9 the agent that holds a task, version 10 commit metadata.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -222,8 +222,17 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         task.cycle_id.clone().filter(|id| db::cycle(connection, id).is_ok_and(|c| in_project(&c.project_id)));
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
-    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
-    let live_claim = db::task(connection, &placed.id).is_ok_and(|saved| saved.agent_session.holds());
+    let mut placed =
+        TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
+    let existing = db::task(connection, &placed.id).ok();
+    let live_claim = existing.as_ref().is_some_and(|saved| saved.agent_session.holds());
+    // An older export cannot express an intentional unlink.
+    if version < 10
+        && let Some(saved) = existing
+    {
+        placed.commit_id = saved.commit_id;
+        placed.commit_date = saved.commit_date;
+    }
     db::upsert_task(connection, &placed)?;
     // `upsert_task` leaves the agent fields of a task already in the store alone. A claim live in the
     // store stays: the agent holding it is still at work. Otherwise the file's agent comes in, but no
@@ -317,6 +326,8 @@ fn validate(file: &ExportFile) -> Result<(), CoreError> {
     }
     let mut task_ids = HashSet::new();
     for task in &file.tasks {
+        crate::model::validate_commit_metadata(task.commit_id.as_deref(), task.commit_date.as_deref())
+            .map_err(as_import_error)?;
         required_text(&task.title, "Task title").map_err(as_import_error)?;
         if let Some(due_date) = &task.due_date {
             validate_date(due_date).map_err(as_import_error)?;

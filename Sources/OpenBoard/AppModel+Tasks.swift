@@ -31,12 +31,16 @@ extension AppModel {
     /// Creates the task described by `draft`. Returns `false` and shows the error when the store refuses.
     @discardableResult
     func create(_ draft: TaskDraft) -> Bool {
+        guard let draft = resolvingCommit(in: draft) else { return false }
+
         guard var task = attempt({ try store.createTask(laneId: draft.laneID, title: draft.title, atTop: newTasksGoOnTop) })
         else { return false }
         task.notes = draft.notes
         task.kind = draft.kind
         task.priority = draft.priority
         task.dueDate = draft.dueDate
+        task.commitId = draft.commitID
+        task.commitDate = draft.commitDate
         task.moduleId = draft.moduleID
         attempt { try store.updateTask(task: task) }
         if !draft.labelIDs.isEmpty {
@@ -44,6 +48,22 @@ extension AppModel {
         }
         reloadTasks()
         return true
+    }
+
+    /// Share resolution and offline-reference handling between both sheet actions.
+    private func resolvingCommit(in draft: TaskDraft) -> TaskDraft? {
+        var draft = draft
+        if let id = draft.commitID {
+            // Existing references remain usable when the local repository is offline.
+            if let existing = tasks.first(where: { $0.id == draft.editingTaskID }), existing.commitId == id {
+                draft.commitDate = existing.commitDate
+            } else {
+                guard let commit = attempt({ try store.resolveCommit(projectId: draft.projectID, id: id) }) else { return nil }
+                draft.commitID = commit.id
+                draft.commitDate = commit.timestamp
+            }
+        } else { draft.commitDate = nil }
+        return draft
     }
 
     /// Opens a work item in the large sheet, the one New work item uses.
@@ -54,6 +74,8 @@ extension AppModel {
     /// Saves the sheet's edits to the work item it opened. Returns `false` for an empty title.
     @discardableResult
     func apply(_ draft: TaskDraft) -> Bool {
+        guard let draft = resolvingCommit(in: draft) else { return false }
+
         guard let id = draft.editingTaskID, let task = tasks.first(where: { $0.id == id }) else { return false }
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
@@ -63,6 +85,8 @@ extension AppModel {
         edited.kind = draft.kind
         edited.priority = draft.priority
         edited.dueDate = draft.dueDate
+        edited.commitId = draft.commitID
+        edited.commitDate = draft.commitDate
         edited.moduleId = draft.moduleID
         save(edited)
         if Set(task.labelIds) != draft.labelIDs {

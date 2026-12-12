@@ -48,6 +48,8 @@ struct TaskDraft: Identifiable {
     var priority: Priority = .noPriority
     var labelIDs: Set<String> = []
     var dueDate: String?
+    var commitID: String?
+    var commitDate: String?
     var moduleID: String?
     /// The work item being edited; `nil` for a new one.
     var editingTaskID: String?
@@ -57,8 +59,8 @@ extension TaskDraft {
     init(editing task: TaskItem) {
         self.init(
             projectID: task.projectId, laneID: task.laneId, title: task.title, notes: task.notes, kind: task.kind,
-            priority: task.priority, labelIDs: Set(task.labelIds), dueDate: task.dueDate, moduleID: task.moduleId,
-            editingTaskID: task.id
+            priority: task.priority, labelIDs: Set(task.labelIds), dueDate: task.dueDate, commitID: task.commitId, commitDate: task.commitDate,
+            moduleID: task.moduleId, editingTaskID: task.id
         )
     }
 }
@@ -163,6 +165,9 @@ final class AppModel {
     /// The project whose archived work items are listed in a sheet.
     var archiveProjectID: String? {
         didSet { if archiveProjectID != nil { opened(.archive) } }
+    }
+    var commitBeingViewed: ViewedCommit? {
+        didSet { if commitBeingViewed != nil { opened(.commit) } }
     }
     var projectBeingEdited: Project? {
         didSet { if projectBeingEdited != nil { opened(.projectSettings) } }
@@ -479,7 +484,7 @@ final class AppModel {
     // MARK: One thing open at a time
 
     enum Presentation {
-        case search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
+        case commit, search, newTask, themeEditor, iconEditor, manageProjects, archive, projectSettings
         case projectDeletion, laneRename, laneDeletion, taskDeletion, moduleEditor, newModule, projectList
     }
 
@@ -491,6 +496,7 @@ final class AppModel {
         guard !isClosingPresentations else { return }
         isClosingPresentations = true
         defer { isClosingPresentations = false }
+        if kept != .commit { commitBeingViewed = nil }
         if kept != .search { isSearching = false }
         if kept != .newTask { taskDraft = nil }
         if kept != .themeEditor { themeEditorProjectID = nil }

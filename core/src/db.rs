@@ -21,6 +21,8 @@ const MIGRATIONS: &[Migration] = &[
     add_task_archive,
     add_task_agent,
     add_task_agent_claim,
+    add_task_commit_metadata,
+    add_project_repository,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -38,7 +40,7 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -264,6 +266,16 @@ fn add_project_themes(conn: &Connection) -> Result<(), CoreError> {
 }
 
 /// Archived tasks leave the board but stay in the store, ready to restore.
+fn add_project_repository(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("CREATE TABLE project_repository (project_id TEXT PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE, path TEXT NOT NULL);")?;
+    Ok(())
+}
+
+fn add_task_commit_metadata(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("ALTER TABLE task ADD COLUMN commit_id TEXT; ALTER TABLE task ADD COLUMN commit_date TEXT;")?;
+    Ok(())
+}
+
 fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN archived_at INTEGER;")?;
     Ok(())
@@ -535,6 +547,8 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         agent: row.get(17)?,
         agent_session: row.get(18)?,
         agent_claim: row.get(19)?,
+        commit_id: row.get(20)?,
+        commit_date: row.get(21)?,
     })
 }
 
@@ -885,15 +899,16 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
                            created_at, completed_at, number, kind, cycle_id, module_id, archived_at,
-                           agent, agent_session)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                           agent, agent_session, commit_id, commit_date)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
              due_date = excluded.due_date, sort_order = excluded.sort_order,
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
-             module_id = excluded.module_id, archived_at = excluded.archived_at",
+             module_id = excluded.module_id, archived_at = excluded.archived_at,
+             commit_id = excluded.commit_id, commit_date = excluded.commit_date",
     )?
     .execute(params![
         task.id,
@@ -913,7 +928,9 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.module_id,
         task.archived_at,
         task.agent,
-        task.agent_session
+        task.agent_session,
+        task.commit_id,
+        task.commit_date
     ])?;
     Ok(())
 }

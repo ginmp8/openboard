@@ -228,6 +228,12 @@ pub struct TaskItem {
     pub created_at: i64,
     #[serde(default)]
     pub completed_at: Option<i64>,
+    /// Full resolved Git commit object ID, independent of task completion.
+    #[serde(default)]
+    pub commit_id: Option<String>,
+    /// Read-only Git committer timestamp (ISO 8601 with timezone).
+    #[serde(default)]
+    pub commit_date: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<String>,
     #[serde(default)]
@@ -561,6 +567,38 @@ pub(crate) fn required_text(value: &str, field: &str) -> Result<String, CoreErro
         return Err(CoreError::invalid(format!("{field} cannot be empty.")));
     }
     Ok(trimmed.to_string())
+}
+
+pub(crate) fn validate_commit_metadata(id: Option<&str>, date: Option<&str>) -> Result<(), CoreError> {
+    match (id, date) {
+        (None, None) => Ok(()),
+        (Some(id), Some(date)) => {
+            if ![40, 64].contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(CoreError::invalid("A resolved commit requires its full Git hash."));
+            }
+            let bytes = date.as_bytes();
+            if bytes.len() != 25
+                || bytes[10] != b'T'
+                || bytes[13] != b':'
+                || bytes[16] != b':'
+                || !b"+-".contains(&bytes[19])
+                || bytes[22] != b':'
+                || !date.is_ascii()
+            {
+                return Err(CoreError::invalid("A commit requires Git's exact ISO 8601 timestamp with timezone."));
+            }
+            validate_date(&date[..10])?;
+            for (start, max) in [(11, 23), (14, 59), (17, 59), (20, 23), (23, 59)] {
+                if !date[start..start + 2].bytes().all(|b| b.is_ascii_digit())
+                    || date[start..start + 2].parse::<u32>().map_or(true, |n| n > max)
+                {
+                    return Err(CoreError::invalid("Invalid commit timestamp."));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(CoreError::invalid("A commit hash and its Git timestamp must be stored together.")),
+    }
 }
 
 pub(crate) fn validate_date(value: &str) -> Result<(), CoreError> {
