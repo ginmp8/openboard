@@ -149,7 +149,7 @@ struct TaskDetailView: View {
                         PropertyRow("Due date", symbol: "calendar") {
                             GlassDatePicker(day: $draft.dueDate)
                         }
-                        PropertyRow("Module", symbol: "shippingbox", isLast: true) {
+                        PropertyRow("Module", symbol: "shippingbox", isLast: task.agent.isEmpty) {
                             let modules = model.modules(forProject: task.projectId)
                             GlassPicker("Module", selection: $draft.moduleId) {
                                 Text("None").tag(String?.none)
@@ -157,6 +157,9 @@ struct TaskDetailView: View {
                             } current: {
                                 Text(modules.first { $0.id == draft.moduleId }?.name ?? "None")
                             }
+                        }
+                        if !task.agent.isEmpty {
+                            PropertyRow("Agent", symbol: task.agentSession.symbol, isLast: true) { agentControl }
                         }
                     }
                 }
@@ -171,10 +174,9 @@ struct TaskDetailView: View {
                         }
                         .frame(minHeight: 24)
                         // Live Preview: the line being edited shows its Markdown, the rest shows formatted.
-                        MarkdownEditor(text: $draft.notes, placeholder: "Add notes…") { isFocused in
+                        MarkdownEditor(text: $draft.notes, placeholder: "Add notes…", minHeight: 150, maxHeight: 360) { isFocused in
                             if !isFocused { saveText() }
                         }
-                        .frame(minHeight: 150)
                     }
                     .padding(12)
                 }
@@ -223,6 +225,23 @@ struct TaskDetailView: View {
             if draft.title != old.title { next.title = draft.title }
             if draft.notes != old.notes { next.notes = draft.notes }
             if next != draft { draft = next }
+        }
+    }
+
+    /// Who holds the task. Agents claim; here a person can only hand a held task back.
+    @ViewBuilder private var agentControl: some View {
+        if task.agentSession.holds {
+            Menu {
+                Button("Release from \(task.agent)") { model.releaseTask(task) }
+            } label: {
+                Text("\(task.agent) · \(task.agentSession.title)")
+            }
+            .glassMenu()
+            .help("Held by \(task.agent). Release it so another agent can claim it.")
+        } else {
+            Text(task.agentSession == .idle ? "\(task.agent) · Idle" : task.agent)
+                .foregroundStyle(.secondary)
+                .help("Last held by \(task.agent)")
         }
     }
 
@@ -360,6 +379,7 @@ private struct ChangeRow: View {
         case "labels": "tag"
         case "archived": "archivebox"
         case "restored": "arrow.uturn.backward"
+        case "agent": "sparkles"
         default: "pencil"
         }
     }

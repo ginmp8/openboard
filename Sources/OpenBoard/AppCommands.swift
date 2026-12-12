@@ -141,6 +141,11 @@ struct AppCommands: Commands {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(selectedTask == nil || selectedTask?.status == .done)
             Divider()
+            Button("Release from Agent") {
+                if let model, let selectedTask { model.releaseTask(selectedTask) }
+            }
+            .keyboardShortcut("l", modifiers: [.command, .option])
+            .disabled(selectedTask?.agentSession.holds != true)
             Button("Archive Task") {
                 if let model, let selectedTask { model.archiveTask(selectedTask) }
             }

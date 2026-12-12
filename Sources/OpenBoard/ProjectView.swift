@@ -357,6 +357,9 @@ struct WorkItemRow: View {
                 .foregroundStyle(.secondary)
             }
             ForEach(model.labels(of: task).prefix(2), id: \.id) { LabelChip(label: $0) }
+            if task.agentSession.holds {
+                AgentChip(task: task)
+            }
             if let dueDate = task.dueDate {
                 DueChip(dueDate: dueDate, isDone: task.status == .done)
             }

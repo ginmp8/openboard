@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Slides the sidebar from one project's page to the next, like Arc's Spaces: a two-finger swipe in the
 /// sidebar drags the pages and the theme colors under the fingers, and a click on a project icon plays
-/// the same slide. The model's current project is the page at `offset`; the neighbor page sits one
+/// the same slide. The mouse's back and forward buttons over the sidebar slide to the previous and next
+/// project too. The model's current project is the page at `offset`; the neighbor page sits one
 /// sidebar width to its left or right.
 ///
 /// The content area switches projects halfway through a slide's time, when the page has only about an
@@ -112,12 +113,20 @@ final class SpacePager {
         }
     }
 
-    // MARK: Trackpad
+    // MARK: Trackpad and mouse buttons
 
-    /// Takes a scroll event from the sidebar's window. Returns `true` when the swipe used it, so the
-    /// scroll view under the pointer doesn't scroll too. `inside` says whether the pointer is over the
-    /// sidebar; only gestures that start there count.
+    /// Takes a scroll or mouse button event from the sidebar's window. Returns `true` when the pager used
+    /// it, so the scroll view under the pointer doesn't scroll too. `inside` says whether the pointer is
+    /// over the sidebar; only gestures and clicks that start there count. The back and forward buttons
+    /// slide one project at a time, with the same setting as the swipe.
     func handle(_ event: NSEvent, inside: Bool, model: AppModel) -> Bool {
+        if event.type == .otherMouseDown {
+            // Buttons count from 0: 3 is back, 4 is forward.
+            guard inside, model.defaults.bool(forKey: SettingKey.swipeBetweenProjects),
+                  event.buttonNumber == 3 || event.buttonNumber == 4 else { return false }
+            showAdjacent(event.buttonNumber == 3 ? -1 : 1, model: model)
+            return true
+        }
         guard event.hasPreciseScrollingDeltas else { return false }
         if !event.momentumPhase.isEmpty {
             let swallows = swallowsMomentum
@@ -299,7 +308,7 @@ final class SpacePager {
     }
 }
 
-/// Hands the window's scroll events to the pager, with whether the pointer is over this view.
+/// Hands the window's scroll and mouse button events to the pager, with whether the pointer is over this view.
 /// The view itself never takes clicks.
 struct SwipeCatcher: NSViewRepresentable {
     let handle: (NSEvent, Bool) -> Bool
@@ -328,7 +337,7 @@ struct SwipeCatcher: NSViewRepresentable {
             super.viewDidMoveToWindow()
             stopMonitoring()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .otherMouseDown]) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
                 let inside = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
                 return self.handle?(event, inside) == true ? nil : event

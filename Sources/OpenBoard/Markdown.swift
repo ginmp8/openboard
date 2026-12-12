@@ -11,6 +11,11 @@ import SwiftUI
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     var placeholder = ""
+    /// The editor's own bounds: it grows with its text between these and scrolls past the cap.
+    /// (Sizing the view itself keeps it top aligned; a `.frame` around it would center it.)
+    /// Without a `maxHeight` it is always as tall as its text.
+    var minHeight: CGFloat = 0
+    var maxHeight: CGFloat?
     /// Called when the editor gains (true) or loses (false) the keyboard.
     var onFocusChange: (Bool) -> Void = { _ in }
 
@@ -47,7 +52,12 @@ struct MarkdownEditor: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = false
+        // The theme can differ from the system's scheme; the text view resolves its label colors
+        // (text and placeholder) against this appearance.
+        scroll.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
+        // The editor scrolls once its text passes `maxHeight`; the overlay scroller takes no width.
+        scroll.hasVerticalScroller = maxHeight != nil
+        scroll.scrollerStyle = .overlay
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         context.coordinator.view = view
@@ -55,19 +65,29 @@ struct MarkdownEditor: NSViewRepresentable {
         return scroll
     }
 
-    /// As tall as its text, so a note grows instead of scrolling inside its box (a `frame` can still cap it).
+    /// Up to its text's height, kept between `minHeight` and `maxHeight`; past the cap the text
+    /// scrolls inside the editor instead of growing its box. A `frame(maxHeight:)` can't cap it:
+    /// SwiftUI doesn't clip, so a taller editor draws over its neighbours.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
         guard let view = scroll.documentView as? NSTextView, let layout = view.layoutManager, let container = view.textContainer,
               let width = proposal.width, width > 0
         else { return nil }
         container.size = NSSize(width: width - view.textContainerInset.width * 2, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
-        let height = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
-        return CGSize(width: width, height: ceil(height))
+        let content = layout.usedRect(for: container).height + view.textContainerInset.height * 2 + 6
+        let height = min(max(ceil(content), minHeight), maxHeight ?? .greatestFiniteMagnitude)
+        // Keep the document view as tall as its text so it scrolls inside the capped editor.
+        let document = max(height, ceil(content))
+        if view.frame.height != document {
+            view.frame.size.height = document
+        }
+        return CGSize(width: width, height: height)
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        scroll.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
+        scroll.hasVerticalScroller = maxHeight != nil
         guard let view = scroll.documentView as? MarkdownTextView else { return }
         view.placeholder = placeholder
         if view.string != text {
@@ -300,7 +320,7 @@ final class MarkdownTextView: NSTextView {
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: MarkdownStyler.bodyFont,
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor.placeholderTextColor,
         ]
         (placeholder as NSString).draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height), withAttributes: attributes)
     }

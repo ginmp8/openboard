@@ -38,8 +38,15 @@ public class MarkdownTests
         Assert.Equal(MdSymbol.Unchecked, result.Lines[1].Symbol);
         Assert.Equal(MdSymbol.Bullet, result.Lines[2].Symbol);
         Assert.Equal(MdSymbol.None, result.Lines[3].Symbol);
+        Assert.True(result.Lines[3].IsNumbered);
         Assert.True(result.Lines[4].IsQuote);
         Assert.True(result.Lines[5].IsRule);
+        Assert.Equal(6, result.Lines[0].HangLength);
+        Assert.Equal(6, result.Lines[1].HangLength);
+        Assert.Equal(2, result.Lines[2].HangLength);
+        Assert.Equal(3, result.Lines[3].HangLength);
+        Assert.Equal(2, result.Lines[4].HangLength);
+        Assert.Equal(0, result.Lines[5].HangLength);
         Assert.Contains(result.Spans, span => span.Style.HasFlag(MdStyle.Strike) && text.Substring(span.Start, span.Length) == "Done");
         var toggled = MarkdownStyler.ToggleCheck(text, result.Lines[1].Start, result.Lines[1].CheckIndex);
         Assert.StartsWith("- [x] Done\n- [x] Open", toggled);
@@ -212,5 +219,45 @@ public class AppIconTests
             Assert.Contains(light.Where((_, index) => index % 4 == 3), alpha => alpha == 255);
             Assert.Equal(0, light[3]);
         }
+    }
+
+    [Fact]
+    public void SettingsCatalogMatchesTitlesSectionsAndKeywords()
+    {
+        Assert.Empty(SettingEntry.Matching("   "));
+        var backups = SettingEntry.Matching("backup");
+        Assert.Contains(backups, entry => entry.Id == SettingKey.AutomaticBackups && entry.Pane == SettingsTab.Data);
+        Assert.Contains(backups, entry => entry.Id == SettingKey.LastBackupAt);
+
+        var titleFirst = SettingEntry.Matching("accent");
+        Assert.Equal(SettingKey.Accent, titleFirst[0].Id);
+
+        var byKeyword = SettingEntry.Matching("sqlite");
+        Assert.Contains(byKeyword, entry => entry.Id == SettingEntry.DataFile.Id);
+
+        var multiWord = SettingEntry.Matching("page corner");
+        Assert.Single(multiWord);
+        Assert.Equal(SettingKey.PageCornerRadius, multiWord[0].Id);
+        Assert.Equal("Appearance › Page frame", multiWord[0].Location);
+
+        var mcp = SettingEntry.Matching("wsl");
+        Assert.Contains(mcp, entry => entry.Id == SettingEntry.CopyMcpCommand.Id);
+
+        Assert.Equal(SettingEntry.All.Count, SettingEntry.All.Select(entry => entry.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void BuildsWindowsAndWslMcpCommands()
+    {
+        Assert.Equal("/mnt/c/Users/Omar/OpenBoard/bin/openboard.exe",
+            McpCommand.WslPath(@"C:\Users\Omar\OpenBoard\bin\openboard.exe"));
+        Assert.Equal("/mnt/d/tools/openboard.exe",
+            McpCommand.WslPath(@"D:\tools\openboard.exe"));
+        Assert.Equal("claude mcp add openboard -- \"C:\\Users\\Omar\\OpenBoard\\bin\\openboard.exe\" mcp",
+            McpCommand.Windows(@"C:\Users\Omar\OpenBoard\bin\openboard.exe"));
+        Assert.Equal("claude mcp add openboard -- /mnt/c/Users/Omar/OpenBoard/bin/openboard.exe mcp",
+            McpCommand.Wsl(@"C:\Users\Omar\OpenBoard\bin\openboard.exe"));
+        Assert.Equal("claude mcp add openboard -- \"/mnt/c/Program Files/OpenBoard/bin/openboard.exe\" mcp",
+            McpCommand.Wsl(@"C:\Program Files\OpenBoard\bin\openboard.exe"));
     }
 }

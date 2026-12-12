@@ -182,6 +182,7 @@ private struct SidebarSettings: View {
 private struct AppearanceSettings: View {
     @AppStorage(SettingKey.appearance) private var appearance: AppAppearance = .system
     @AppStorage(SettingKey.accent) private var accent: AccentChoice = .blue
+    @AppStorage(SettingKey.interfaceStyle) private var interfaceStyle: SurfaceStyle = .glass
     @AppStorage(SettingKey.density) private var density: CardDensity = .comfortable
 
     var body: some View {
@@ -217,6 +218,11 @@ private struct AppearanceSettings: View {
                 }
             }
             .settingAnchor(.accent)
+            Picker(SettingEntry.interfaceStyle.title, selection: $interfaceStyle) {
+                ForEach(SurfaceStyle.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .settingAnchor(.interfaceStyle)
             Picker(SettingEntry.density.title, selection: $density) {
                 ForEach(CardDensity.allCases) { Text($0.title).tag($0) }
             }
@@ -366,13 +372,13 @@ struct CardPropertyToggles: View {
 private struct BoardSettings: View {
     @AppStorage(SettingKey.doneWindow) private var doneWindow: DoneWindow = .month
     @AppStorage(SettingKey.showBacklogColumn) private var showsBacklog = true
-    @AppStorage(SettingKey.cardStyle) private var cardStyle: CardStyle = .glass
+    @AppStorage(SettingKey.cardStyle) private var cardStyle: SurfaceStyle = .glass
 
     var body: some View {
         Form {
             Section {
                 Picker(SettingEntry.cardStyle.title, selection: $cardStyle) {
-                    ForEach(CardStyle.allCases) { Text($0.title).tag($0) }
+                    ForEach(SurfaceStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .settingAnchor(.cardStyle)

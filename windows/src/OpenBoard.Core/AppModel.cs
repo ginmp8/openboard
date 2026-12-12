@@ -1072,6 +1072,14 @@ public sealed class AppModel : INotifyPropertyChanged
         ReloadPins();
     }
 
+    /// Hands a work item an agent holds back, so another agent can claim it. The app never claims.
+    public void ReleaseTask(TaskItem task)
+    {
+        if (!task.AgentSession.Holds()) return;
+        Attempt(() => Store.ReleaseTask(task.Id, task.Agent));
+        ReloadTasks();
+    }
+
     public void RestoreTask(TaskItem task)
     {
         Attempt(() => Store.RestoreTask(task.Id));

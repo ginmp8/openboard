@@ -27,7 +27,9 @@ public sealed record MdLine(int Start, int Length, bool IsActive)
     public int HeadingLevel { get; init; }
     public MdSymbol Symbol { get; init; }
     public int SymbolLength { get; init; }
+    public int HangLength { get; init; }
     public int CheckIndex { get; init; } = -1;
+    public bool IsNumbered { get; init; }
     public bool IsQuote { get; init; }
     public bool IsRule { get; init; }
     public int CodeBlock { get; init; }
@@ -168,6 +170,7 @@ public static class MarkdownStyler
             {
                 Symbol = isDone ? MdSymbol.Checked : MdSymbol.Unchecked,
                 SymbolLength = check.Length,
+                HangLength = check.Length,
                 CheckIndex = check.Groups[3].Index,
             };
         }
@@ -176,12 +179,13 @@ public static class MarkdownStyler
             Dim(bullet.Groups[2].Index, 1);
             Hide(bullet.Groups[2].Index, bullet.Length - bullet.Groups[2].Index);
             contentStart = bullet.Length;
-            line = line with { Symbol = MdSymbol.Bullet, SymbolLength = bullet.Length };
+            line = line with { Symbol = MdSymbol.Bullet, SymbolLength = bullet.Length, HangLength = bullet.Length };
         }
         else if (Numbered.Match(raw) is { Success: true } numbered)
         {
             Dim(0, numbered.Length);
             contentStart = numbered.Length;
+            line = line with { IsNumbered = true, HangLength = numbered.Length };
         }
         else if (Quote.Match(raw) is { Success: true } quote)
         {
@@ -189,7 +193,7 @@ public static class MarkdownStyler
             Hide(0, quote.Length);
             spans.Add(new MdSpan(start + quote.Length, raw.Length - quote.Length, MdStyle.None, MdColor.Secondary));
             contentStart = quote.Length;
-            line = line with { IsQuote = true };
+            line = line with { IsQuote = true, HangLength = quote.Length };
         }
         else if (Rule.IsMatch(raw))
         {

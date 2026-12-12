@@ -351,7 +351,7 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (showsPriority || showsDue || showsLabels || showsModule)
+        if (showsPriority || showsDue || showsLabels || showsModule || task.AgentSession.Holds())
         {
             var chips = new FlowPanel { Spacing = 4 };
             if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
@@ -368,6 +368,7 @@ public sealed class BoardView
             }
             if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: $"Module: {module.Name}"));
             if (showsDue && task.DueDate is { } due) chips.Children.Add(Parts.DueChip(due, isDone));
+            if (task.AgentSession.Holds()) chips.Children.Add(Parts.AgentChip(task));
             column.Children.Add(chips);
         }
 

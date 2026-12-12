@@ -148,6 +148,8 @@ public static class Commands
             C("mark-done", "Mark as Done", "", VirtualKey.Enter, Ctrl,
                 () => model.SelectedTask is { Status: not TaskStatus.Done }, () => WithTask(t => model.SetTaskStatus(TaskStatus.Done, t))),
             null,
+            C("release-task", "Release from Agent", "\uE945", VirtualKey.L, CtrlAlt,
+                () => model.SelectedTask is { } t && t.AgentSession.Holds(), () => WithTask(model.ReleaseTask)),
             C("archive-task", "Archive Task", "", VirtualKey.None, None, HasTask, () => WithTask(model.ArchiveTask)),
             C("delete-task", "Delete Task…", "", VirtualKey.None, None, HasTask, () => WithTask(model.RequestDelete)),
         };

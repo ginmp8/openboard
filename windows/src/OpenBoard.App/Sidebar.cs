@@ -671,7 +671,9 @@ public sealed class SidebarPager : IPager
     {
         var point = e.GetCurrentPoint(over);
         var shifted = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift) ||
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.LeftShift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.RightShift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var horizontal = point.Properties.IsHorizontalMouseWheel;
         if ((!shifted && !horizontal) || !shell.Settings.Bool(SettingKey.SwipeBetweenProjects)) return;
         var delta = horizontal ? point.Properties.MouseWheelDelta : -point.Properties.MouseWheelDelta;
@@ -680,11 +682,11 @@ public sealed class SidebarPager : IPager
         var now = Environment.TickCount64;
         if (shifted || !Motion.Enabled)
         {
-            if (now - lastShiftWheel >= 160) EndShiftScroll();
+            if (now - lastShiftWheel >= 140) EndShiftScroll();
             lastShiftWheel = now;
             if (shiftCommitted) return;
             shiftDelta += delta;
-            if (Math.Abs(shiftDelta) < 36) return;
+            if (Math.Abs(shiftDelta) < 24) return;
             CommitShiftScroll(Math.Sign(shiftDelta));
             return;
         }

@@ -200,9 +200,9 @@ foreach ($theme in @('light', 'dark')) {
     Step 'theme editor' {
         Keys 'ctrl+shift+t'
         Wait 'theme-intensity'
-        Wait 'theme-hex'
+        Wait 'theme-grain'
         Invoke-Ui 'theme-add'
-        Wait 'theme-stop-3'
+        Wait 'theme-remove'
         Shot 'theme-editor'
         Keys 'esc'
         Gone 'theme-intensity'
@@ -282,7 +282,7 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Step 'filter by priority' {
-        Invoke-Ui 'filter-menu'
+        Invoke-Ui 'filter-priority'
         Start-Sleep -Milliseconds 400
         Shot 'filter-menu' -Screen
         Invoke-Ui 'filter-priority-urgent'
@@ -293,8 +293,8 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'card-WEB-6'
         Keys 'esc'
         Shot 'board-filtered'
-        Invoke-Ui 'filter-menu'
-        Invoke-Ui 'filter-clear'
+        Invoke-Ui 'filter-priority'
+        Invoke-Ui 'filter-priority-clear'
         Keys 'esc'
         Wait 'card-WEB-5'
     }
@@ -362,6 +362,11 @@ foreach ($theme in @('light', 'dark')) {
                 Start-Sleep -Milliseconds 500
                 Shot "settings-$tab"
             }
+            Set-UiValue 'settings-search' 'backup'
+            Wait 'settings-result-automaticBackups'
+            Shot 'settings-search'
+            Invoke-Ui 'settings-result-automaticBackups'
+            Wait 'setting-backups'
             Invoke-Ui 'settings-tab-general'
         } finally {
             $script:appId = $script:main

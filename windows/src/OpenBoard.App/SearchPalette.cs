@@ -11,9 +11,9 @@ namespace OpenBoard.App;
 
 public sealed class SearchPalette
 {
-    private enum Section { Projects, Tasks, Modules, Actions }
+    private enum Section { Projects, Tasks, Modules, Actions, Settings }
 
-    private sealed record Item(string Id, Section Section, Project? Project = null, TaskItem? Task = null, Module? Module = null, PaletteCommand? Command = null);
+    private sealed record Item(string Id, Section Section, Project? Project = null, TaskItem? Task = null, Module? Module = null, PaletteCommand? Command = null, SettingEntry? Setting = null);
 
     private readonly MainWindow shell;
     private readonly Button titleBarButton;
@@ -22,6 +22,9 @@ public sealed class SearchPalette
     private readonly TextBlock titleSearchShortcut = Ui.Text("Ctrl+K", 12).Margin(16, 0, 0, 0);
     private readonly Grid layer = new() { Visibility = Visibility.Collapsed };
     private readonly Border panel = new();
+    private readonly FontIcon searchIcon = Ui.Icon("", 16).Margin(4, 0, 6, 0);
+    private readonly List<TextBlock> footerHints = new();
+    private readonly List<Border> dividers = new();
     private readonly TextBox field = new() { PlaceholderText = "Search or run a command", FontSize = 16, BorderThickness = new Thickness(0), Background = Ui.Transparent };
     private readonly DispatcherTimer typing = new() { Interval = TimeSpan.FromMilliseconds(75) };
     private readonly StackPanel list = new() { Spacing = 1, Padding = new Thickness(6) };
@@ -73,14 +76,17 @@ public sealed class SearchPalette
                 case VirtualKey.Escape: Close(); e.Handled = true; break;
             }
         }), true);
-        var top = Ui.Columns("auto,*", Ui.Icon("", 16).Margin(4, 0, 6, 0), field);
+        var top = Ui.Columns("auto,*", searchIcon, field);
         top.Margin = new Thickness(10, 8, 10, 8);
         scroll.Content = list;
         var footer = Ui.Columns("auto,auto,auto,*,auto",
-            Hint("↑ ↓  Move"), Hint("Enter  Open"), Hint("Esc  Close"), null);
+            Hint("↑ ↓  Move"), Hint("Enter  Open"), Hint("Esc  Close"), null, Hint("Searches all projects · runs commands", right: true));
         footer.Margin = new Thickness(14, 8, 14, 8);
-        var column = Ui.Column(0, top, new Border { Height = 1, Background = Ui.Divider }, scroll, empty,
-            new Border { Height = 1, Background = Ui.Divider }, footer);
+        var topDivider = new Border { Height = 1, Background = Ui.Divider };
+        var bottomDivider = new Border { Height = 1, Background = Ui.Divider };
+        dividers.Add(topDivider);
+        dividers.Add(bottomDivider);
+        var column = Ui.Column(0, top, topDivider, scroll, empty, bottomDivider, footer);
         panel.Child = column;
         panel.Width = 600;
         layer.SizeChanged += (_, e) => ResizePanel(e.NewSize.Width, e.NewSize.Height);
@@ -99,10 +105,10 @@ public sealed class SearchPalette
         layer.Children.Add(panel);
     }
 
-    private static FrameworkElement Hint(string text)
+    private TextBlock Hint(string text, bool right = false)
     {
-        var hint = Ui.Caption(text).Margin(0, 0, 14, 0);
-        hint.ClearValue(TextBlock.ForegroundProperty);
+        var hint = Ui.Caption(text, Ui.TextTertiary).Margin(0, 0, right ? 0 : 14, 0);
+        footerHints.Add(hint);
         return hint;
     }
 
@@ -151,6 +157,9 @@ public sealed class SearchPalette
         }
         previousFocus = FocusManager.GetFocusedElement(layer.XamlRoot) as Control;
         ResizePanel(layer.ActualWidth, layer.ActualHeight);
+        searchIcon.Foreground = Ui.TextSecondary;
+        foreach (var hint in footerHints) hint.Foreground = Ui.TextTertiary;
+        foreach (var divider in dividers) divider.Background = Ui.Divider;
         panel.Background = Ui.OverlayBackground();
         panel.CornerRadius = new CornerRadius(Ui.UsesTintedOverlays ? 16 : 8);
         panel.BorderBrush = Ui.SurfaceStroke;
@@ -185,6 +194,10 @@ public sealed class SearchPalette
             ? commands.Where(command => command.Id is "new-task" or "new-project").ToList()
             : commands.Where(command => command.Matches(words)).Take(8).ToList();
         items.AddRange(matching.Select(command => new Item("a-" + command.Id, Section.Actions, Command: command)));
+        if (query.Length > 0)
+        {
+            items.AddRange(SettingEntry.Matching(query).Take(6).Select(entry => new Item("s-" + entry.Id, Section.Settings, Setting: entry)));
+        }
         actionsFirst = words.Length > 0 && matching.Any(command =>
             command.Title.ToLowerInvariant().Split(' ').FirstOrDefault()?.StartsWith(words[0], StringComparison.Ordinal) == true);
         results = items.OrderBy(item => Order(item.Section)).ToList();
@@ -214,7 +227,8 @@ public sealed class SearchPalette
                     Section.Projects => "Projects",
                     Section.Tasks => "Work items",
                     Section.Modules => "Modules",
-                    _ => "Actions",
+                    Section.Actions => "Actions",
+                    _ => "Settings",
                 };
                 list.Children.Add(Ui.Text(title, 12, FontWeights.SemiBold, Ui.TextSecondary).Margin(10, 8, 0, 2));
             }
@@ -244,6 +258,10 @@ public sealed class SearchPalette
                 Ui.Icon(command.Glyph, 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
                 Ui.Text(command.Title, 14),
                 command.Shortcut is { } shortcut ? Ui.Text(shortcut, 12, null, Ui.TextSecondary) : null),
+            { Setting: { } setting } => Ui.Columns("auto,*,auto",
+                Ui.Icon(SettingEntry.PaneGlyph(setting.Pane), 14, Ui.TextSecondary).Width(18).Margin(0, 0, 10, 0),
+                Ui.Text(setting.Title, 14),
+                setting.IsPane ? null : Ui.Text(setting.Location, 12, null, Ui.TextSecondary)),
             _ => new Grid(),
         };
         var row = new Button
@@ -309,6 +327,9 @@ public sealed class SearchPalette
                 break;
             case { Command: { } command }:
                 command.Run(Model);
+                break;
+            case { Setting: { } setting }:
+                shell.OpenSettings(setting.Pane, setting.IsPane ? null : setting.Id);
                 break;
         }
     }

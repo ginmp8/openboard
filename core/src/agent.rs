@@ -10,7 +10,9 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
+use crate::model::{
+    AgentSession, Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
+};
 use crate::store::ProjectStore;
 
 const AGENTS_MD: &str = include_str!("../../AGENTS.md");
@@ -40,7 +42,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "list_tasks",
-        description: "List a project's work items, optionally only one status or lane, label, or module. Done items are left out unless include_done is true.",
+        description: "List a project's work items, optionally only one status or lane, label, module, agent, or agent session. Done items are left out unless include_done is true.",
         schema: || {
             json!({
                 "type": "object",
@@ -49,6 +51,8 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "label": { "type": "string" },
                     "module": { "type": "string" },
+                    "agent": { "type": "string", "description": "Only items this agent holds or held last, like claude" },
+                    "session": { "type": "string", "enum": ["working", "blocked", "idle"], "description": "Only items in this agent session (agent_session works too)" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" }
                 },
@@ -112,9 +116,43 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "agent_session": { "type": "string", "enum": ["working", "blocked"], "description": "For an item you hold: blocked when you're stuck, working when you go on. Needs agent" },
+                    "agent": { "type": "string", "description": "Your agent name, with agent_session" },
+                    "claim": { "type": "string", "description": "The claim key claim_task gave you, with agent_session: refused for another agent's claim or another session's" }
                 },
                 "required": ["id"]
+            })
+        },
+    },
+    Tool {
+        name: "claim_task",
+        description: "Claim a work item before working on it, so no other agent takes it: it moves to In Progress and holds your agent name. Refused while another agent holds it (working or blocked), unless force is true for a claim an agent left behind. Two sessions with the same name are kept apart: the answer's claim is a key for this session only. Keep it and pass it to release_task and to update_task with agent_session; passing it here again resumes your claim (back to working in In Progress), while a claim without it is refused like another agent's.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "agent": { "type": "string", "description": "Your agent name, like claude or codex" },
+                    "claim": { "type": "string", "description": "Your claim key from an earlier claim_task, to resume it; leave out for a new claim" },
+                    "force": { "type": "boolean", "description": "Take it over from another agent" }
+                },
+                "required": ["id", "agent"]
+            })
+        },
+    },
+    Tool {
+        name: "release_task",
+        description: "Hand a work item back without finishing it, so another agent can claim it. It stays in its lane. Moving an item to done releases it too.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Task id, like WEB-12" },
+                    "agent": { "type": "string", "description": "Your agent name: refused if another agent holds the item" },
+                    "claim": { "type": "string", "description": "The claim key claim_task gave you: refused for another session's claim" }
+                },
+                "required": ["id", "agent", "claim"]
             })
         },
     },
@@ -140,6 +178,8 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
         "search_tasks" => search_tasks(store, &args),
         "create_task" => create_task(store, &args),
         "update_task" => update_task(store, &args),
+        "claim_task" => claim_task(store, &args),
+        "release_task" => release_task(store, &args),
         "archive_task" => archive_task(store, &args),
         "restore_task" => restore_task(store, &args),
         "delete_task" => delete_task(store, &args),
@@ -162,6 +202,16 @@ impl Args {
         self.text(key)
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| CoreError::invalid(format!("'{key}' is required.")))
+    }
+
+    /// A name given as a JSON string. Missing or null is `None`; any other type, or a blank string,
+    /// is refused, so `agent: true` or `agent: ""` never stands for an agent.
+    fn name(&self, key: &str) -> Result<Option<String>, CoreError> {
+        match self.0.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.clone())),
+            Some(_) => Err(CoreError::invalid(format!("'{key}' takes a name, like claude."))),
+        }
     }
 
     fn flag(&self, key: &str) -> bool {
@@ -215,6 +265,12 @@ impl Context {
         });
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
+        }
+        if !task.agent.is_empty() {
+            value["agent"] = json!(task.agent);
+        }
+        if task.agent_session != AgentSession::None {
+            value["agent_session"] = json!(task.agent_session.as_str());
         }
         if full {
             value["project"] = json!(self.project.name);
@@ -366,13 +422,24 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or_else(|| args.list("labels"));
     let label = label_names.filter(|names| !names.is_empty()).map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").filter(|s| !s.is_empty()).map(|s| context.module_id(&s)).transpose()?.flatten();
+    let agent = args.name("agent")?.map(|s| normalize_agent(&s)).transpose()?;
+    let session = args
+        .text("session")
+        .or_else(|| args.text("agent_session"))
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_session(&s))
+        .transpose()?;
+    let held = |task: &&TaskItem| {
+        agent.as_ref().is_none_or(|agent| &task.agent == agent)
+            && session.is_none_or(|session| task.agent_session == session)
+    };
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
         });
     if args.flag("archived") {
         let archived = store.archived_tasks(context.project.id.clone())?;
-        return Ok(json!(archived.iter().map(|task| context.task_json(task, false)).collect::<Vec<_>>()));
+        return Ok(json!(archived.iter().filter(held).map(|task| context.task_json(task, false)).collect::<Vec<_>>()));
     }
     // Board order: lane by lane, then each lane's order.
     let mut tasks = store.tasks(context.project.id.clone())?;
@@ -385,6 +452,7 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
+        .filter(held)
         .map(|task| context.task_json(task, false))
         .collect();
     Ok(json!(listed))
@@ -485,6 +553,24 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     labels.retain(|id| !removed.contains(id));
     let lane =
         args.text("status").filter(|s| !s.is_empty()).map(|status| context.lane(&status).cloned()).transpose()?;
+    let session = args.text("agent_session").filter(|s| !s.is_empty()).map(|s| parse_session(&s)).transpose()?;
+    if let Some(session) = session {
+        if !session.holds() {
+            return Err(CoreError::invalid(
+                "agent_session takes working or blocked. Use release_task to hand an item back.",
+            ));
+        }
+        if !saved.agent_session.holds() {
+            return Err(CoreError::invalid("No agent holds this item. Claim it first with claim_task."));
+        }
+    }
+    let agent = args.name("agent")?;
+    let claim = args.name("claim")?;
+    if session.is_some() && (agent.is_none() || claim.is_none()) {
+        return Err(CoreError::invalid(
+            "agent_session needs agent and claim: your agent name and the claim key claim_task gave you.",
+        ));
+    }
 
     if task != saved {
         task = store.update_task(task)?;
@@ -496,10 +582,36 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     if sorted_old != sorted_new {
         task = store.set_task_labels(task.id.clone(), labels)?;
     }
+    if let Some(session) = session {
+        task = store.set_agent_session(task.id.clone(), session, agent, claim)?;
+    }
     if let Some(lane) = lane.filter(|lane| lane.id != task.lane_id) {
         task = store.move_task(task.id.clone(), lane.id, 0)?;
     }
     Ok(context.task_json(&task, true))
+}
+
+fn claim_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let agent = args.name("agent")?.ok_or_else(|| CoreError::invalid("'agent' is required."))?;
+    let claimed = store.claim_task(task.id, agent, args.name("claim")?, args.flag("force"))?;
+    // The key goes only to the session that claimed: lists and get_task never show it.
+    let mut value = context.task_json(&claimed, true);
+    value["claim"] = json!(claimed.agent_claim);
+    Ok(value)
+}
+
+fn release_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let (context, task) = find_task(store, &args.required("id")?)?;
+    let released = store.release_task(task.id, args.name("agent")?, args.name("claim")?)?;
+    Ok(context.task_json(&released, true))
+}
+
+fn parse_session(text: &str) -> Result<AgentSession, CoreError> {
+    match AgentSession::parse(&text.trim().to_lowercase()) {
+        Some(session) if session != AgentSession::None => Ok(session),
+        _ => Err(CoreError::invalid(format!("'{text}' is not an agent session. Use working, blocked, or idle."))),
+    }
 }
 
 fn archive_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
@@ -545,8 +657,8 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             // Tool errors are answers the agent can read and fix, not protocol errors.
-            let (text, is_error) = if TOOLS.iter().any(|tool| tool.name == name) {
-                match call(store, name, &args) {
+            let (text, is_error) = if let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) {
+                match missing_argument(tool, &args).map_or_else(|| call(store, name, &args), Err) {
                     Ok(value) => (serde_json::to_string_pretty(&value).unwrap_or_default(), false),
                     Err(error) => (error.to_string(), true),
                 }
@@ -565,6 +677,17 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
     })
 }
 
+/// The first argument the tool's schema requires that the call leaves out, as an error. The command
+/// line skips this check: there a person may release a claim without naming its agent.
+fn missing_argument(tool: &Tool, args: &Value) -> Option<CoreError> {
+    let schema = (tool.schema)();
+    let required = schema.get("required").and_then(Value::as_array)?;
+    required.iter().filter_map(Value::as_str).find_map(|key| {
+        let given = args.get(key).is_some_and(|value| !value.is_null() && value.as_str() != Some(""));
+        (!given).then(|| CoreError::invalid(format!("'{key}' is required.")))
+    })
+}
+
 // MARK: Command line
 
 /// What a command line asks for.
@@ -575,6 +698,13 @@ pub enum Command {
     Tool(&'static str, Value),
     /// Delete needs `--yes`; without it the command explains instead.
     Refused(String),
+}
+
+/// An argument that is an option name (`--force`), not a value. Values like `--- notes` or `-1` pass.
+fn looks_like_option(value: &str) -> bool {
+    value.strip_prefix("--").is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+    })
 }
 
 /// Turns `openboard edit WEB-12 --title X --add-label Bug` into a tool and its arguments. `--store`
@@ -589,7 +719,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" => {
+                "all" | "top" | "yes" | "archived" | "force" => {
                     options.insert(key, json!(true));
                 }
                 "no_due" => {
@@ -599,8 +729,10 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                     options.insert("module".into(), json!(""));
                 }
                 _ => {
-                    let value =
-                        rest.get(index + 1).ok_or_else(|| CoreError::invalid(format!("--{name} needs a value.")))?;
+                    let value = rest
+                        .get(index + 1)
+                        .filter(|value| !looks_like_option(value))
+                        .ok_or_else(|| CoreError::invalid(format!("--{name} needs a value.")))?;
                     index += 1;
                     let key = match key.as_str() {
                         "label" => "labels".to_string(),
@@ -631,12 +763,21 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
     let need = |count: usize, usage: &str| -> Result<(), CoreError> {
         if positional.len() < count { Err(CoreError::invalid(format!("Usage: openboard {usage}"))) } else { Ok(()) }
     };
+    // Commands on one item take exactly its id, so a stray word (`--force false`) is refused instead
+    // of dropped.
+    let exactly = |count: usize, usage: &str| -> Result<(), CoreError> {
+        need(count, usage)?;
+        match positional.get(count) {
+            Some(extra) => Err(CoreError::invalid(format!("Unexpected '{extra}'. Usage: openboard {usage}"))),
+            None => Ok(()),
+        }
+    };
     let tool = match command.as_str() {
         "help" | "--help" | "-h" => return Ok(Command::Help),
         "mcp" => return Ok(Command::Mcp),
         "projects" => "list_projects",
         "tasks" => {
-            need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--all]")?;
+            need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--agent A] [--session S] [--all]")?;
             options.insert("project".into(), json!(positional[0]));
             if options.remove("all").is_some() {
                 options.insert("include_done".into(), json!(true));
@@ -644,7 +785,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "list_tasks"
         }
         "show" | "history" => {
-            need(1, "show <ID>")?;
+            exactly(1, "show <ID>")?;
             options.insert("id".into(), json!(positional[0]));
             "get_task"
         }
@@ -674,18 +815,28 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
             "update_task"
         }
         "done" => {
-            need(1, "done <ID>")?;
+            exactly(1, "done <ID>")?;
             options.insert("id".into(), json!(positional[0]));
             options.insert("status".into(), json!("done"));
             "update_task"
         }
+        "claim" => {
+            exactly(1, "claim <ID> --agent <NAME> [--claim <KEY>] [--force]")?;
+            options.insert("id".into(), json!(positional[0]));
+            "claim_task"
+        }
+        "release" => {
+            exactly(1, "release <ID> [--agent <NAME> --claim <KEY>]")?;
+            options.insert("id".into(), json!(positional[0]));
+            "release_task"
+        }
         "archive" | "restore" => {
-            need(1, &format!("{command} <ID>"))?;
+            exactly(1, &format!("{command} <ID>"))?;
             options.insert("id".into(), json!(positional[0]));
             if command == "archive" { "archive_task" } else { "restore_task" }
         }
         "delete" => {
-            need(1, "delete <ID> --yes")?;
+            exactly(1, "delete <ID> --yes")?;
             if options.remove("yes").is_none() {
                 return Ok(Command::Refused(format!(
                     "Deleting {} can't be undone. Run `openboard delete {} --yes` to confirm.",
@@ -867,6 +1018,133 @@ mod tests {
     }
 
     #[test]
+    fn agents_claim_filter_block_and_release_by_names() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Fix header" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Write copy" })).unwrap();
+
+        let claimed = run(&store, "claim_task", json!({ "id": "WEB-1", "agent": "claude" })).unwrap();
+        let key = claimed["claim"].as_str().unwrap().to_string();
+        assert_eq!((claimed["status"].as_str(), claimed["lane"].as_str()), (Some("doing"), Some("In Progress")));
+        // Only the claiming session gets the key.
+        assert!(run(&store, "get_task", json!({ "id": "WEB-1" })).unwrap().get("claim").is_none());
+        assert_eq!((claimed["agent"].as_str(), claimed["agent_session"].as_str()), (Some("claude"), Some("working")));
+
+        let error = run(&store, "claim_task", json!({ "id": "WEB-1", "agent": "codex" })).unwrap_err().to_string();
+        assert!(error.contains("held by claude (working)"), "{error}");
+
+        let mine =
+            run(&store, "list_tasks", json!({ "project": "WEB", "agent": "claude", "session": "working" })).unwrap();
+        assert_eq!(mine.as_array().unwrap().len(), 1);
+        assert_eq!(mine[0]["id"], "WEB-1");
+        assert!(run(&store, "list_tasks", json!({ "project": "WEB", "session": "busy" })).is_err());
+
+        // The filter also answers to the field's own name.
+        let held = run(&store, "list_tasks", json!({ "project": "WEB", "agent_session": "blocked" })).unwrap();
+        assert_eq!(held.as_array().unwrap().len(), 0);
+
+        let blocked = run(
+            &store,
+            "update_task",
+            json!({ "id": "WEB-1", "agent_session": "blocked", "agent": "claude", "claim": key }),
+        )
+        .unwrap();
+        assert_eq!(blocked["agent_session"], "blocked");
+        let error =
+            run(&store, "update_task", json!({ "id": "WEB-1", "agent_session": "working" })).unwrap_err().to_string();
+        assert!(error.contains("needs agent"), "{error}");
+        let error = run(
+            &store,
+            "update_task",
+            json!({ "id": "WEB-1", "agent_session": "working", "agent": "codex", "claim": key }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("held by claude, not codex"), "{error}");
+        assert!(
+            run(
+                &store,
+                "update_task",
+                json!({ "id": "WEB-2", "agent_session": "blocked", "agent": "claude", "claim": key })
+            )
+            .is_err()
+        );
+        assert!(
+            run(&store, "update_task", json!({ "id": "WEB-1", "agent_session": "idle", "agent": "claude" })).is_err()
+        );
+        // Names come as strings only, and a blank one is refused rather than read as "anyone".
+        assert!(run(&store, "claim_task", json!({ "id": "WEB-2", "agent": true })).is_err());
+        assert!(run(&store, "release_task", json!({ "id": "WEB-1", "agent": "" })).is_err());
+
+        let error = run(&store, "release_task", json!({ "id": "WEB-1", "agent": "codex" })).unwrap_err().to_string();
+        assert!(error.contains("held by claude, not codex"), "{error}");
+        let released = run(&store, "release_task", json!({ "id": "WEB-1", "agent": "claude", "claim": key })).unwrap();
+        assert_eq!(released["agent_session"], "idle");
+        let taken = run(&store, "claim_task", json!({ "id": "WEB-1", "agent": "codex" })).unwrap();
+        assert_eq!(taken["agent"], "codex");
+
+        let done = run(&store, "update_task", json!({ "id": "WEB-1", "status": "done" })).unwrap();
+        assert_eq!(done["agent"], "codex");
+        assert!(done.get("agent_session").is_none(), "{done}");
+
+        // The archived list takes the same filters.
+        run(&store, "claim_task", json!({ "id": "WEB-2", "agent": "claude" })).unwrap();
+        run(&store, "archive_task", json!({ "id": "WEB-1" })).unwrap();
+        run(&store, "archive_task", json!({ "id": "WEB-2" })).unwrap();
+        let archived =
+            run(&store, "list_tasks", json!({ "project": "WEB", "archived": true, "agent": "codex" })).unwrap();
+        assert_eq!(archived.as_array().unwrap().iter().map(|t| t["id"].clone()).collect::<Vec<_>>(), ["WEB-1"]);
+    }
+
+    #[test]
+    fn mcp_requires_the_agent_to_release() {
+        let store = store();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Fix header" })).unwrap();
+        let claimed = run(&store, "claim_task", json!({ "id": "WEB-1", "agent": "claude" })).unwrap();
+        let call = |args: Value| {
+            let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "release_task", "arguments": args } });
+            handle_mcp(&store, &message).unwrap()["result"].clone()
+        };
+        let refused = call(json!({ "id": "WEB-1" }));
+        assert_eq!(refused["isError"], true);
+        assert!(refused["content"][0]["text"].as_str().unwrap().contains("'agent' is required"), "{refused}");
+        let refused = call(json!({ "id": "WEB-1", "agent": "claude" }));
+        assert!(refused["content"][0]["text"].as_str().unwrap().contains("'claim' is required"), "{refused}");
+        assert_eq!(call(json!({ "id": "WEB-1", "agent": "claude", "claim": claimed["claim"] }))["isError"], false);
+    }
+
+    #[test]
+    fn claim_and_release_command_lines() {
+        assert_eq!(
+            parse_command(&argv("claim|WEB-3|--agent|claude|--force")).unwrap(),
+            Command::Tool("claim_task", json!({ "id": "WEB-3", "agent": "claude", "force": true }))
+        );
+        assert_eq!(
+            parse_command(&argv("release|WEB-3")).unwrap(),
+            Command::Tool("release_task", json!({ "id": "WEB-3" }))
+        );
+        assert_eq!(
+            parse_command(&argv("tasks|WEB|--agent|codex|--session|blocked")).unwrap(),
+            Command::Tool("list_tasks", json!({ "project": "WEB", "agent": "codex", "session": "blocked" }))
+        );
+        assert_eq!(
+            parse_command(&argv("edit|WEB-3|--agent-session|blocked|--agent|claude")).unwrap(),
+            Command::Tool("update_task", json!({ "id": "WEB-3", "agent_session": "blocked", "agent": "claude" }))
+        );
+        assert!(parse_command(&argv("claim")).is_err());
+        // A stray word or a missing value is refused instead of read some other way.
+        assert!(parse_command(&argv("claim|WEB-3|--agent|claude|--force|false")).is_err());
+        assert!(parse_command(&argv("claim|WEB-3|--agent|--force")).is_err());
+        assert!(parse_command(&argv("release|WEB-3|WEB-4")).is_err());
+        // Values that only start with dashes still pass.
+        assert_eq!(
+            parse_command(&argv("edit|WEB-3|--notes|--- draft")).unwrap(),
+            Command::Tool("update_task", json!({ "id": "WEB-3", "notes": "--- draft" }))
+        );
+    }
+
+    #[test]
     fn command_lines_become_tool_calls() {
         assert_eq!(parse_command(&[]).unwrap(), Command::Help);
         assert_eq!(
@@ -935,6 +1213,8 @@ mod tests {
                 "search_tasks",
                 "create_task",
                 "update_task",
+                "claim_task",
+                "release_task",
                 "archive_task",
                 "restore_task"
             ]

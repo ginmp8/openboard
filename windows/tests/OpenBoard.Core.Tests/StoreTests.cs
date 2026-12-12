@@ -37,6 +37,30 @@ public class StoreTests
     }
 
     [Fact]
+    public void AgentsClaimAndThePanelReleases()
+    {
+        using var temp = new TempStore();
+        var project = temp.Store.CreateProject("Web");
+        var lane = temp.Store.Lanes(project.Id).First(lane => lane.Status == TaskStatus.Todo);
+        var task = temp.Store.CreateTask(lane.Id, "Fix it", false);
+        Assert.Equal(("", AgentSession.None), (task.Agent, task.AgentSession));
+
+        var claimed = temp.Store.ClaimTask(task.Id, "claude");
+        Assert.Equal(("claude", AgentSession.Working, TaskStatus.Doing), (claimed.Agent, claimed.AgentSession, claimed.Status));
+        var refused = Assert.Throws<CoreException>(() => temp.Store.ClaimTask(task.Id, "codex"));
+        Assert.Contains("held by claude", refused.Message);
+
+        // Saving the task from the app leaves the claim alone, and the empty session reads back as None.
+        var saved = temp.Store.UpdateTask(claimed with { Title = "Fix it now", AgentSession = AgentSession.None });
+        Assert.Equal(AgentSession.Working, saved.AgentSession);
+        Assert.Equal(AgentSession.Blocked, temp.Store.SetAgentSession(task.Id, AgentSession.Blocked).AgentSession);
+
+        var released = temp.Store.ReleaseTask(task.Id);
+        Assert.Equal(("claude", AgentSession.Idle), (released.Agent, released.AgentSession));
+        Assert.True(released.Same(temp.Store.Tasks(project.Id).Single()));
+    }
+
+    [Fact]
     public void ErrorsCarryKindAndMessage()
     {
         using var temp = new TempStore();

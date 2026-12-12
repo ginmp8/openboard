@@ -177,6 +177,13 @@ extension AppModel {
         reloadPins()
     }
 
+    /// Hands a task an agent holds back, so another agent can claim it. The app never claims.
+    func releaseTask(_ task: TaskItem) {
+        guard task.agentSession.holds else { return }
+        attempt { try store.releaseTask(id: task.id, agent: task.agent, claim: nil) }
+        reloadTasks()
+    }
+
     func restoreTask(_ task: TaskItem) {
         attempt { try store.restoreTask(id: task.id) }
         reloadTasks()

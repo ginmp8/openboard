@@ -51,16 +51,18 @@ public static class ProjectSettingsDialog
             tile.Content = Parts.ProjectIcon(draft, 40);
         }, compact: true);
 
+        var labels = new StackPanel { Spacing = 6 };
+        var flushLabelEdits = new List<Action>();
+        var newColor = "blue";
+
         var theme = Ui.Button("Edit Theme…", () =>
         {
+            foreach (var flush in flushLabelEdits.ToList()) flush();
             if (!model.UpdateProject(draft)) return;
             dialog.Hide();
             model.ProjectBeingEdited = null;
             model.EditTheme(draft);
         }, glyph: "").Id("project-settings-theme");
-
-        var labels = new StackPanel { Spacing = 6 };
-        var newColor = "blue";
         var newName = new TextBox { PlaceholderText = "New label" }.Id("project-settings-new-label");
         var newDot = ColorButton(() => newColor, color => newColor = color);
         Button add = new Button { Content = "Add" }.Id("project-settings-add-label");
@@ -82,6 +84,7 @@ public static class ProjectSettingsDialog
         void RenderLabels()
         {
             labels.Children.Clear();
+            flushLabelEdits.Clear();
             foreach (var label in model.LabelsFor(draft.Id))
             {
                 var current = label;
@@ -93,6 +96,7 @@ public static class ProjectSettingsDialog
                     model.UpdateLabel(edited);
                     current = edited;
                 }
+                flushLabelEdits.Add(() => Save());
                 field.LostFocus += (_, _) => Save();
                 field.KeyDown += (_, e) =>
                 {
@@ -121,6 +125,7 @@ public static class ProjectSettingsDialog
         dialog.Content = new ScrollViewer { Content = content, MaxHeight = 620, Padding = new Thickness(0, 0, 12, 0) };
         dialog.PrimaryButtonClick += (_, e) =>
         {
+            foreach (var flush in flushLabelEdits.ToList()) flush();
             if (!model.UpdateProject(draft)) e.Cancel = true;
         };
         return dialog;

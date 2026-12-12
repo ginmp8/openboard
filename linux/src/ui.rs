@@ -958,6 +958,14 @@ fn draw_icon(name: &str, cr: &cairo::Context) {
                 poly(cr, &[(knob + 1.4, y), (13.5, y)]);
             }
         }
+        // An agent holds the work item.
+        "spark" => {
+            poly(
+                cr,
+                &[(8.0, 2.0), (9.3, 6.7), (14.0, 8.0), (9.3, 9.3), (8.0, 14.0), (6.7, 9.3), (2.0, 8.0), (6.7, 6.7)],
+            );
+            cr.close_path();
+        }
         "half" => {
             circle(cr, 8.0, 8.0, 5.8);
             let _ = cr.stroke();

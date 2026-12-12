@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The sidebar works like Arc's: Home stays pinned on top, the middle shows one project at a time
 /// (its sections, pins, modules, and labels), and the project icons along the bottom switch between them.
-/// A two-finger swipe in the sidebar slides to the next or previous project, and the theme color
-/// blends from one project to the other under the fingers.
+/// A two-finger swipe in the sidebar (or the mouse's back and forward buttons) slides to the next or
+/// previous project, and the theme color blends from one project to the other under the fingers.
 struct SidebarView: View {
     @Bindable var model: AppModel
     @AppStorage(SettingKey.themeTint) private var tint: ThemeTint = .window

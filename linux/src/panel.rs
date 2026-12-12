@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 use gtk4 as gtk;
-use openboard_core::{Lane, Module, TaskItem, TaskLabel};
+use openboard_core::{AgentSession, Lane, Module, TaskItem, TaskLabel};
 
 use crate::A;
 use crate::ui::{self, Glyph, Rgb};
@@ -22,6 +22,24 @@ pub struct Key {
     what: What,
     title: gtk::Entry,
     notes: gtk::TextView,
+    /// Who holds the item, redrawn in place: a claim mustn't rebuild the panel under unsaved notes.
+    agent: (String, AgentSession),
+    agent_slot: gtk::Box,
+}
+
+/// The Agent row, or nothing when no agent ever held the item.
+fn fill_agent(app: &A, slot: &gtk::Box, task: &TaskItem) {
+    ui::clear(slot);
+    slot.set_visible(!task.agent.is_empty());
+    if task.agent.is_empty() {
+        return;
+    }
+    let icon = match task.agent_session {
+        AgentSession::Blocked => "alert",
+        session if session.holds() => "spark",
+        _ => "clock",
+    };
+    slot.append(&prop(icon, "Agent", &agent_value(app, task)));
 }
 
 fn notes_text(view: &gtk::TextView) -> String {
@@ -42,6 +60,26 @@ fn prop(icon: &'static str, title: &str, value: &impl IsA<gtk::Widget>) -> gtk::
     row
 }
 
+/// Who holds the item, and a button that hands it back. Agents claim; people only release.
+fn agent_value(app: &A, task: &TaskItem) -> gtk::Box {
+    let row = ui::hbox(8);
+    let state = match task.agent_session {
+        AgentSession::Working => " · Working",
+        AgentSession::Blocked => " · Blocked",
+        AgentSession::Idle => " · Idle",
+        AgentSession::None => "",
+    };
+    row.append(&ui::lbl(&format!("{}{state}", task.agent), "dim"));
+    if task.agent_session.holds() {
+        let (a, id, agent) = (app.clone(), task.id.clone(), task.agent.clone());
+        let tip = format!("Hand it back from {} so another agent can claim it", task.agent);
+        row.append(&ui::button(&gtk::Label::new(Some("Release")), "pill", &tip, move || {
+            a.act(a.store.release_task(id.clone(), Some(agent.clone()), None));
+        }));
+    }
+    row
+}
+
 fn dropdown(options: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> gtk::DropDown {
     let menu = gtk::DropDown::from_strings(options);
     menu.set_selected(selected as u32);
@@ -52,7 +90,7 @@ fn dropdown(options: &[&str], selected: usize, f: impl Fn(usize) + 'static) -> g
 }
 
 pub fn build(app: &A) {
-    let (what, title, notes) = {
+    let (what, title, notes, agent) = {
         let s = app.st.borrow();
         let task = s.selected.as_ref().and_then(|id| s.tasks.iter().find(|t| &t.id == id));
         let Some(task) = task else {
@@ -64,37 +102,63 @@ pub fn build(app: &A) {
             return;
         };
         let (title, notes) = (task.title.clone(), task.notes.clone());
+        let agent = (task.agent.clone(), task.agent_session);
         let what = What {
-            task: TaskItem { title: String::new(), notes: String::new(), ..task.clone() },
+            task: TaskItem {
+                title: String::new(),
+                notes: String::new(),
+                agent: String::new(),
+                agent_session: AgentSession::None,
+                ..task.clone()
+            },
             lanes: s.lanes.clone(),
             labels: s.labels.clone(),
             modules: s.modules.clone(),
             key: s.projects.iter().find(|p| p.id == s.pid).map(|p| p.key.clone()).unwrap_or_default(),
             history: s.history_tab,
         };
-        (what, title, notes)
+        (what, title, notes, agent)
     };
 
     // The same item with nothing else changed: keep the widgets, so typing and focus survive, and
     // only take in a title or notes that changed elsewhere (an agent) while the field is idle.
-    if let Some(shown) = app.panel_key.borrow().as_ref()
-        && shown.what == what
-    {
-        if !shown.title.has_focus() && shown.title.text() != title {
-            shown.title.set_text(&title);
+    // `Some(slot)` when the same item stays and only who holds it changed; `Some(None)` when nothing did.
+    let same = match app.panel_key.borrow().as_ref() {
+        Some(shown) if shown.what == what => {
+            if !shown.title.has_focus() && shown.title.text() != title {
+                shown.title.set_text(&title);
+            }
+            if !shown.notes.has_focus() && notes_text(&shown.notes) != notes {
+                shown.notes.buffer().set_text(&notes);
+            }
+            Some((shown.agent != agent).then(|| shown.agent_slot.clone()))
         }
-        if !shown.notes.has_focus() && notes_text(&shown.notes) != notes {
-            shown.notes.buffer().set_text(&notes);
+        _ => None,
+    };
+    if let Some(changed) = same {
+        if let Some(slot) = changed {
+            if let Some(shown) = app.panel_key.borrow_mut().as_mut() {
+                shown.agent = agent.clone();
+            }
+            let task = TaskItem { agent: agent.0.clone(), agent_session: agent.1, ..what.task.clone() };
+            fill_agent(app, &slot, &task);
         }
         return;
     }
     app.panel_key.replace(None);
     ui::clear(&app.panel);
     app.panel.set_visible(true);
-    let task = TaskItem { title: title.clone(), notes: notes.clone(), ..what.task.clone() };
+    let task = TaskItem {
+        title: title.clone(),
+        notes: notes.clone(),
+        agent: agent.0.clone(),
+        agent_session: agent.1,
+        ..what.task.clone()
+    };
     let id = task.id.clone();
 
     let body = ui::vbox(10);
+    let agent_slot = ui::vbox(0);
     body.set_size_request(360, -1);
     body.set_margin_top(12);
     body.set_margin_bottom(12);
@@ -282,6 +346,8 @@ pub fn build(app: &A) {
                 a.edit_task(&tid, |t| t.module_id = module);
             }),
         ));
+        fill_agent(app, &agent_slot, &task);
+        body.append(&agent_slot);
 
         let notes_title = ui::lbl("Notes", "strong small");
         notes_title.set_margin_top(8);
@@ -306,5 +372,5 @@ pub fn build(app: &A) {
     }
 
     app.panel.append(&body);
-    app.panel_key.replace(Some(Key { what, title: title_field, notes: notes_view }));
+    app.panel_key.replace(Some(Key { what, title: title_field, notes: notes_view, agent, agent_slot }));
 }

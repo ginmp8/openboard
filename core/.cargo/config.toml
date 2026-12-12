@@ -1,3 +1,9 @@
 [env]
 # Must match LSMinimumSystemVersion in Info.plist.in and .macOS(.v15) in Package.swift.
 MACOSX_DEPLOYMENT_TARGET = "15.0"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

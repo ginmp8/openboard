@@ -106,6 +106,9 @@ public sealed record PaletteCommand(string Id, string Title, string Glyph, strin
                 C("task-archive", $"Archive {id}", "", null, "hide remove task", m => m.ArchiveTask(task)),
                 C("task-delete", $"Delete {id}…", "", null, "remove task", m => m.RequestDelete(task)),
             });
+            if (task.AgentSession.Holds())
+                commands.Add(C("task-release", $"Release {id} from {task.Agent}", "\uE945", "Ctrl+Alt+L", "agent claim unclaim",
+                    m => m.ReleaseTask(task)));
             foreach (var lane in model.LanesFor(task.ProjectId).Where(lane => lane.Id != task.LaneId))
             {
                 commands.Add(C($"task-lane-{lane.Id}", $"Move {id} to {lane.Name}", lane.Status.Glyph(), null, "status lane",

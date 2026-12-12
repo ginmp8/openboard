@@ -53,8 +53,7 @@ struct NewTaskSheet: View {
                 .focused($focused, equals: .title)
                 .lineLimit(1...3)
                 .onSubmit(finish)
-            MarkdownEditor(text: $draft.notes, placeholder: "Add a description…")
-                .frame(minHeight: 220, maxHeight: 460)
+            MarkdownEditor(text: $draft.notes, placeholder: "Add a description…", minHeight: 220, maxHeight: 460)
 
             FlowLayout(spacing: 6) {
                 PropertyMenu(symbol: lanes.first { $0.id == draft.laneID }?.status.symbol ?? "circle",

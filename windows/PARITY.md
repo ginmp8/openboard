@@ -15,8 +15,8 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 |---|---|---|---|
 | 1.1 | Rust core: projects, lanes, labels, modules, cycles, tasks, pins, history, archive, search, export/import | Same crate, built as `openboard_core.dll` | R |
 | 1.2 | SQLite store with migrations; same file format | Same `db.rs`, SQLite bundled on Windows | R, C |
-| 1.3 | Export format v8, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
-| 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
+| 1.3 | Export format v9, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
+| 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, claim, release, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
 | 1.5 | `openboard mcp` stdio MCP server | Same binary | R, CI smoke |
 | 1.6 | Default store `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` | `%APPDATA%\OpenBoard\OpenBoard.sqlite` (CLI and app agree) | R |
 | 1.7 | `--store` / `OPENBOARD_STORE` | Same | R |
@@ -73,7 +73,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | # | Feature | Windows | Check |
 |---|---|---|---|
 | 5.1 | Mode: Auto / Light / Dark | Same | U |
-| 5.2 | Color field (hue wheel × saturation), up to 3 handles, first drags the rest | Hue and saturation field with three gradient stops, a live preview, and hex entry | U |
+| 5.2 | Color field (hue wheel × saturation), up to 3 handles, first drags the rest | Arc-style dot-matrix color field with up to three draggable handles | U |
 | 5.3 | + / − colors | Same | U |
 | 5.4 | Swatch pages Vivid / Pastel / Neutral, "No color" | Same | U |
 | 5.5 | Intensity wave slider, grain dial | Same | U |
@@ -93,7 +93,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 |---|---|---|---|
 | 7.1 | Breadcrumb: icon (click: icon picker), name (double-click rename), tab | Same | U |
 | 7.2 | Overview: header, stats (Open/In progress/Overdue/Done), progress bar by status, Due soon, Recently completed, Labels and Modules progress | Same | U |
-| 7.3 | Board: Layout (Kanban/List), Filters (type, priority, labels, module, clear), Display (card fields, backlog column, density, done window), Add work item | Same | U |
+| 7.3 | Board: Layout (Kanban/List), split Filters (type, priority, labels, module, per-filter clear), Display (card fields, backlog column, density, done window), Add work item | Same | U |
 | 7.4 | Module scope chip with clear | Same | U |
 | 7.5 | Modules tab: cards with progress, menu Edit/Delete/Pin, New Module, empty state | Same | U |
 | 7.6 | Labels tab: cards with progress, View on Board, empty state | Same | U |
@@ -110,9 +110,10 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 8.6 | Inline new task field top/bottom per setting, Return keeps adding, Escape closes | Same | U |
 | 8.7 | Drag cards between/within lanes, placeholder, lifted overlay, landing glide 0.17 s, edge auto-scroll, no gap | Pointer-driven drag with a lifted card, reflow, and a landing glide | U (`winapp ui drag`) |
 | 8.8 | Done lanes hide older finished tasks (7/30 days/all) with "N older hidden" | Same | C (filter), U |
-| 8.9 | Card context menu: Rename, Pin, Status, Priority, Type, Labels, Copy ID, Archive, Delete | Same | U |
+| 8.9 | Card context menu: Rename, Pin, Status, Priority, Type, Labels, Copy ID, Release from Agent (when one holds it), Archive, Delete | Same | U |
 | 8.10 | Delete key deletes selected (asks if setting), Escape deselects, click empty deselects | Same | U |
 | 8.11 | Empty lane hint ("Drop tasks here" / "No matching tasks") | Same | U |
+| 8.12 | Agent claims: a chip with the agent's name on cards an agent holds (caution color when blocked), an Agent row with Release in the task panel, Task › Release from Agent (⌥⌘L) | Same chip and row (board and list), palette command, seeded claim; Ctrl+Alt+L | C |
 
 ## 9. List layout
 
@@ -191,6 +192,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 16.5 | Data | Data file path + Show in Explorer, daily automatic backups (14 kept), last backup, Show Backups, Back Up Now, Import, Export (Add `openboard` to PATH is under General) | C (backups), U |
 | 16.6 | Icon | Look light/dark, 10 styles | U |
 | 16.7 | Settings persisted; previous-name settings adopted; test runs use cleared settings and `APP_SET` | `%APPDATA%\OpenBoard\settings.json` | C |
+| 16.8 | Search settings (in Settings window and from ⌘K / Ctrl+K), jump and highlight | `SettingsCatalog` + sidebar search box + `Reveal` | C, U |
 
 ## 17. Menus and keyboard shortcuts
 

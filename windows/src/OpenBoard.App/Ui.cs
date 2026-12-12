@@ -22,16 +22,16 @@ public static class Ui
     public static Brush TextPrimary => Solid(TextPrimaryColor);
     public static Brush TextSecondary => Solid(IsDark ? Argb(0xC5, 0xFF, 0xFF, 0xFF) : Argb(0x9E, 0, 0, 0));
     public static Brush TextTertiary => Solid(IsDark ? Argb(0x87, 0xFF, 0xFF, 0xFF) : Argb(0x72, 0, 0, 0));
-    public static Brush CardBackground => Solid(IsDark ? Argb(0x0D, 0xFF, 0xFF, 0xFF) : Argb(0xB3, 0xFF, 0xFF, 0xFF));
-    public static Brush CardBackgroundSecondary => Solid(IsDark ? Argb(0x08, 0xFF, 0xFF, 0xFF) : Argb(0x80, 0xF6, 0xF6, 0xF6));
-    public static Brush CardStroke => Solid(IsDark ? Argb(0x19, 0, 0, 0) : Argb(0x0F, 0, 0, 0));
+    public static Brush CardBackground => Solid(IsDark ? Argb(0x14, 0xFF, 0xFF, 0xFF) : Argb(0xFF, 0xFF, 0xFF, 0xFF));
+    public static Brush CardBackgroundSecondary => Solid(IsDark ? Argb(0x0C, 0xFF, 0xFF, 0xFF) : Argb(0xE6, 0xF6, 0xF6, 0xF6));
+    public static Brush CardStroke => Solid(IsDark ? Argb(0x1A, 0xFF, 0xFF, 0xFF) : Argb(0x1A, 0, 0, 0));
     public static Brush SurfaceStroke => Solid(IsDark ? Argb(0x66, 0x75, 0x75, 0x75) : Argb(0x66, 0x75, 0x75, 0x75));
-    public static Brush Divider => Solid(IsDark ? Argb(0x15, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0, 0, 0));
-    public static Brush SubtleSecondary => Solid(IsDark ? Argb(0x0F, 0xFF, 0xFF, 0xFF) : Argb(0x09, 0, 0, 0));
-    public static Brush SubtleTertiary => Solid(IsDark ? Argb(0x0A, 0xFF, 0xFF, 0xFF) : Argb(0x06, 0, 0, 0));
+    public static Brush Divider => Solid(IsDark ? Argb(0x18, 0xFF, 0xFF, 0xFF) : Argb(0x12, 0, 0, 0));
+    public static Brush SubtleSecondary => Solid(IsDark ? Argb(0x11, 0xFF, 0xFF, 0xFF) : Argb(0x0B, 0, 0, 0));
+    public static Brush SubtleTertiary => Solid(IsDark ? Argb(0x0B, 0xFF, 0xFF, 0xFF) : Argb(0x07, 0, 0, 0));
     public static Brush ControlStrong => Solid(IsDark ? Argb(0x8B, 0xFF, 0xFF, 0xFF) : Argb(0x72, 0, 0, 0));
-    public static Brush Layer => Solid(IsDark ? Argb(0x4C, 0x3A, 0x3A, 0x3A) : Argb(0x80, 0xFF, 0xFF, 0xFF));
-    public static Brush LayerOnMicaAlt => Solid(IsDark ? Argb(0x73, 0x3A, 0x3A, 0x3A) : Argb(0xB3, 0xFF, 0xFF, 0xFF));
+    public static Brush Layer => Solid(IsDark ? Argb(0xEB, 0x1E, 0x1E, 0x22) : Argb(0xF2, 0xF9, 0xF9, 0xFB));
+    public static Brush LayerOnMicaAlt => Solid(IsDark ? Argb(0xF0, 0x24, 0x24, 0x28) : Argb(0xF6, 0xFF, 0xFF, 0xFF));
     public static Brush SolidBase => Solid(IsDark ? Argb(0xFF, 0x20, 0x20, 0x20) : Argb(0xFF, 0xF3, 0xF3, 0xF3));
     public static Brush SolidLayer => Solid(IsDark ? Argb(0xFF, 0x2C, 0x2C, 0x2C) : Argb(0xFF, 0xFB, 0xFB, 0xFB));
     public static Brush Smoke => Solid(Argb(0x4D, 0, 0, 0));
@@ -39,7 +39,28 @@ public static class Ui
     public static Color AccentColor { get; set; } = Argb(0xFF, 0x00, 0x78, 0xD4);
     public static Brush Accent => Solid(AccentColor);
     public static Brush AccentText => Solid(IsDark ? Lighten(AccentColor, 0.45) : Darken(AccentColor, 0.2));
-    public static Brush OnAccent => Solid(IsDark ? Colors.Black : Colors.White);
+    public static Color OnAccentColor => ContrastInk(AccentColor);
+    public static Brush OnAccent => Solid(OnAccentColor);
+
+    public static Color ContrastInk(Color background)
+    {
+        var lum = RelativeLuminance(background);
+        var whiteContrast = (1.0 + 0.05) / (lum + 0.05);
+        if (whiteContrast >= 4.5) return Colors.White;
+        var darkInk = Argb(0xFF, 0x09, 0x0D, 0x16);
+        var darkContrast = (lum + 0.05) / (RelativeLuminance(darkInk) + 0.05);
+        return darkContrast >= whiteContrast ? darkInk : Colors.White;
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linear(byte c)
+        {
+            var s = c / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+    }
     public static Brush Critical => Solid(IsDark ? Argb(0xFF, 0xFF, 0x99, 0xA4) : Argb(0xFF, 0xC4, 0x2B, 0x1C));
     public static Brush Success => Solid(IsDark ? Argb(0xFF, 0x6C, 0xCB, 0x5F) : Argb(0xFF, 0x0F, 0x7B, 0x0F));
     public static Brush Caution => Solid(IsDark ? Argb(0xFF, 0xFC, 0xE1, 0x00) : Argb(0xFF, 0x9D, 0x5D, 0x00));
@@ -212,14 +233,25 @@ public static class Ui
 
     public static Button Button(string text, Action click, bool accent = false, string? glyph = null)
     {
-        var label = Text(text, 14, accent ? FontWeights.SemiBold : null);
-        label.ClearValue(TextBlock.ForegroundProperty);
+        var onAccent = accent ? OnAccent : null;
+        var label = Text(text, 14, accent ? FontWeights.SemiBold : null, onAccent);
+        if (!accent) label.ClearValue(TextBlock.ForegroundProperty);
         var button = new Button
         {
-            Content = glyph is null ? label : Row(8, Icon(glyph, 14), label),
+            Content = glyph is null ? label : Row(8, Icon(glyph, 14, onAccent), label),
             MinHeight = 32,
         };
-        if (accent) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        if (accent)
+        {
+            button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+            button.Foreground = onAccent;
+            button.Resources["AccentButtonForeground"] = onAccent;
+            button.Resources["AccentButtonForegroundPointerOver"] = onAccent;
+            button.Resources["AccentButtonForegroundPressed"] = onAccent;
+            button.Resources["AccentButtonBackground"] = Accent;
+            button.Resources["AccentButtonBackgroundPointerOver"] = Solid(IsDark ? Lighten(AccentColor, 0.12) : Darken(AccentColor, 0.10));
+            button.Resources["AccentButtonBackgroundPressed"] = Solid(IsDark ? Darken(AccentColor, 0.12) : Darken(AccentColor, 0.18));
+        }
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => click();
         return button;

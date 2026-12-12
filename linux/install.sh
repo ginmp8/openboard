@@ -12,7 +12,16 @@ cd "$(dirname "$0")"
 if [ -x ./openboard ] && [ -f ./openboard.png ]; then
   binary=./openboard icon=./openboard.png
 else
-  cargo build --release
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "Rust's cargo is required to build OpenBoard. Install the stable toolchain from https://rustup.rs and try again." >&2
+    exit 1
+  fi
+  if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --atleast-version=4.12 gtk4; then
+    echo "GTK 4.12 development files are required to build OpenBoard." >&2
+    echo "Install libgtk-4-dev (Ubuntu/Debian), gtk4 (Arch), or gtk4-devel (Fedora)." >&2
+    exit 1
+  fi
+  cargo build --release --locked
   binary=target/release/openboard icon=../site/shared/icons/columns-dark.png
 fi
 

@@ -29,6 +29,7 @@ enum SettingKey {
     static let foldedSidebarSections = "foldedSidebarSections"
     static let sidebarAutoHides = "sidebarAutoHides"
     static let cardStyle = "cardStyle"
+    static let interfaceStyle = "interfaceStyle"
     static let pageFrame = "pageFrame"
     static let pageFrameWidth = "pageFrameWidth"
     static let pageCornerRadius = "pageCornerRadius"
@@ -59,7 +60,8 @@ enum SettingKey {
             sidebarWidth: Sidebar.defaultWidth,
             foldedSidebarSections: "",
             sidebarAutoHides: true,
-            cardStyle: CardStyle.glass.rawValue,
+            cardStyle: SurfaceStyle.glass.rawValue,
+            interfaceStyle: SurfaceStyle.glass.rawValue,
             pageFrame: true,
             pageFrameWidth: PageFrame.defaultWidth,
             pageCornerRadius: PageFrame.defaultCornerRadius,
@@ -201,8 +203,9 @@ enum WorkLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// Board cards drawn solid, or as Liquid Glass over the lane.
-enum CardStyle: String, CaseIterable, Identifiable {
+/// Solid, or Liquid Glass: board cards (Settings > Board), and the buttons, menus, and panels around
+/// them (Settings > Appearance).
+enum SurfaceStyle: String, CaseIterable, Identifiable {
     case solid, glass
 
     var id: Self { self }

@@ -20,7 +20,11 @@ public sealed class TaskPanel
     private readonly ScrollViewer detailsScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly ScrollViewer historyScroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     private readonly TextBlock breadcrumb = Ui.Caption("");
+    private readonly FontIcon breadcrumbChevron = Ui.Icon("", 9, Ui.TextTertiary);
     private readonly TextBlock identifier = Ui.Text("", 12, FontWeights.SemiBold, null).Id("panel-id");
+    private readonly TextBlock notesHeading = Ui.BodyStrong("Notes");
+    private readonly List<FontIcon> propertyIcons = new();
+    private readonly List<TextBlock> propertyLabels = new();
     private readonly TextBox title = new() { TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold, PlaceholderText = "Title", AcceptsReturn = false };
     private readonly Button saveTitle;
     private readonly ComboBox status = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -30,6 +34,8 @@ public sealed class TaskPanel
     private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
     private readonly Button clearDue;
     private readonly FlowPanel labels = new() { Spacing = 4 };
+    private readonly StackPanel agent = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private FrameworkElement? agentRow;
     private readonly Button saveNotes;
     private readonly MarkdownEditor notes;
     private readonly StackPanel dates = new() { Spacing = 4 };
@@ -138,7 +144,7 @@ public sealed class TaskPanel
         }, 11).Id("panel-copy-id");
 
         var head = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, Ui.Icon("", 9, Ui.TextTertiary), identifier), copy),
+            Ui.Columns("*,auto", Ui.Row(6, breadcrumb, breadcrumbChevron, identifier), copy),
             Ui.Columns("*,auto", title, saveTitle));
         var properties = Ui.Column(6,
             Property("Status", "", status),
@@ -146,9 +152,10 @@ public sealed class TaskPanel
             Property("Priority", "", priority),
             Property("Labels", "", labels),
             Property("Due date", "", Ui.Columns("*,auto", due, clearDue)),
-            Property("Module", "", module));
+            Property("Module", "", module),
+            agentRow = Property("Agent", "\uE945", agent));
         var notesGroup = Ui.Column(6,
-            Ui.Columns("*,auto", Ui.BodyStrong("Notes"), saveNotes),
+            Ui.Columns("*,auto", notesHeading, saveNotes),
             notes.Element);
         var details = Ui.Column(10, Group(head), Group(properties), Group(notesGroup), Group(dates));
         details.Padding = new Thickness(0, 10, 0, 16);
@@ -186,8 +193,23 @@ public sealed class TaskPanel
         BorderThickness = new Thickness(1),
     };
 
-    private static FrameworkElement Property(string name, string glyph, FrameworkElement control) =>
-        Ui.Columns("96,*", Ui.Row(8, Ui.Icon(glyph, 13, Ui.TextSecondary), Ui.Text(name, 13, null, Ui.TextSecondary)), control);
+    private FrameworkElement Property(string name, string glyph, FrameworkElement control)
+    {
+        var icon = Ui.Icon(glyph, 13, Ui.TextSecondary);
+        var label = Ui.Text(name, 13, null, Ui.TextSecondary);
+        propertyIcons.Add(icon);
+        propertyLabels.Add(label);
+        return Ui.Columns("96,*", Ui.Row(8, icon, label), control);
+    }
+
+    private void ApplyTheme()
+    {
+        PopulateStaticChoices();
+        breadcrumbChevron.Foreground = Ui.TextTertiary;
+        notesHeading.Foreground = Ui.TextPrimary;
+        foreach (var icon in propertyIcons) icon.Foreground = Ui.TextSecondary;
+        foreach (var label in propertyLabels) label.Foreground = Ui.TextSecondary;
+    }
 
     private void PopulateStaticChoices()
     {
@@ -223,7 +245,7 @@ public sealed class TaskPanel
         try
         {
             var themeChanged = renderedDark != Ui.IsDark;
-            if (themeChanged) PopulateStaticChoices();
+            if (themeChanged) ApplyTheme();
             foreach (var group in ((StackPanel)detailsScroll.Content).Children.OfType<Border>())
             {
                 group.Background = Ui.CardBackground;
@@ -268,6 +290,7 @@ public sealed class TaskPanel
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);
+            RenderAgent(task);
             RenderDates(task);
             UpdateSaveButtons();
             if (showsHistory) RenderHistory(task);
@@ -275,6 +298,21 @@ public sealed class TaskPanel
         finally
         {
             syncing = false;
+        }
+    }
+
+    /// Who holds the item. Agents claim; here a person can only hand a held item back.
+    private void RenderAgent(TaskItem task)
+    {
+        agent.Children.Clear();
+        if (agentRow is not null) agentRow.Visibility = task.Agent.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (task.Agent.Length == 0) return;
+        var state = task.AgentSession == AgentSession.None ? "" : $" · {task.AgentSession.Title()}";
+        agent.Children.Add(Ui.Text(task.Agent + state, 13, null, Ui.TextSecondary).Id("panel-agent"));
+        if (task.AgentSession.Holds())
+        {
+            // The task this row was drawn for, not whatever is selected by the time of the click.
+            agent.Children.Add(Ui.Button("Release", () => Model.ReleaseTask(task)).Tip($"Hand it back from {task.Agent} so another agent can claim it").Id("panel-release-agent"));
         }
     }
 

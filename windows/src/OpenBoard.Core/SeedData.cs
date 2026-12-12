@@ -62,6 +62,9 @@ public static class SeedData
         var contact = store.CreateTask(review.Id, "Contact page copy", false);
         store.SetTaskLabels(contact.Id, new[] { labels["Content"].Id });
         store.PinItem(PinKind.Task, contact.Id);
+        // An agent holds the In Progress card, so cards and the task panel show who has it.
+        if (store.Tasks(website.Id).FirstOrDefault(task => task.Title == "Write the About page") is { } about)
+            store.ClaimTask(about.Id, "claude");
         store.PinItem(PinKind.Module, modules["Launch"].Id);
 
         var reading = store.CreateProject("Reading List");

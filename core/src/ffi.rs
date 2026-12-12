@@ -23,7 +23,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
+use crate::model::{AgentSession, Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
@@ -206,6 +206,19 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_task" => to_json(store.delete_task(a.get("id")?)),
         "archive_task" => to_json(store.archive_task(a.get("id")?)),
         "restore_task" => to_json(store.restore_task(a.get("id")?)),
+        "claim_task" => to_json(store.claim_task(
+            a.get("id")?,
+            a.get("agent")?,
+            a.optional("claim")?,
+            a.optional("force")?.unwrap_or(false),
+        )),
+        "release_task" => to_json(store.release_task(a.get("id")?, a.optional("agent")?, a.optional("claim")?)),
+        "set_agent_session" => to_json(store.set_agent_session(
+            a.get("id")?,
+            a.get::<AgentSession>("session")?,
+            a.optional("agent")?,
+            a.optional("claim")?,
+        )),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
 
@@ -243,6 +256,14 @@ impl Args<'_> {
     fn get<T: DeserializeOwned>(&self, name: &str) -> Result<T, String> {
         let value = self.0.get(name).ok_or_else(|| format!("Missing argument '{name}'."))?;
         serde_json::from_value(value.clone()).map_err(|error| format!("Argument '{name}': {error}"))
+    }
+
+    /// An argument that may be left out or null.
+    fn optional<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
+        match self.0.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.get(name).map(Some),
+        }
     }
 }
 
@@ -328,6 +349,28 @@ mod tests {
         let fresh = self::store();
         let summary = ok(call(&fresh, "import_json", &json!({ "json": exported, "mode": "replace" })));
         assert_eq!(summary, json!({ "projects": 1, "tasks": 1 }));
+    }
+
+    #[test]
+    fn claims_and_releases_tasks_for_agents() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+
+        let claimed = ok(call(&store, "claim_task", &json!({ "id": task["id"], "agent": "Claude" })));
+        assert_eq!((claimed["agent"].clone(), claimed["agent_session"].clone()), (json!("claude"), json!("working")));
+        assert_eq!(claimed["status"], "doing");
+        let refused = call(&store, "claim_task", &json!({ "id": task["id"], "agent": "codex" }));
+        assert_eq!(refused["error"]["kind"], "invalid_input");
+
+        let blocked = ok(call(&store, "set_agent_session", &json!({ "id": task["id"], "session": "blocked" })));
+        assert_eq!(blocked["agent_session"], "blocked");
+        let released = ok(call(&store, "release_task", &json!({ "id": task["id"], "agent": null })));
+        assert_eq!((released["agent"].clone(), released["agent_session"].clone()), (json!("claude"), json!("idle")));
+        let taken = ok(call(&store, "claim_task", &json!({ "id": task["id"], "agent": "codex", "force": false })));
+        assert_eq!(taken["agent"], "codex");
     }
 
     #[test]

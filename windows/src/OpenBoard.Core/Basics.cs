@@ -85,6 +85,16 @@ public static class Names
         _ => "Task",
     };
 
+    public static bool Holds(this AgentSession session) => session is AgentSession.Working or AgentSession.Blocked;
+
+    public static string Title(this AgentSession session) => session switch
+    {
+        AgentSession.Working => "Working",
+        AgentSession.Blocked => "Blocked",
+        AgentSession.Idle => "Idle",
+        _ => "None",
+    };
+
     public static string Title(this Priority priority) => priority switch
     {
         Priority.Urgent => "Urgent",
@@ -155,6 +165,7 @@ public static class Names
         "labels" => "",
         "archived" => "",
         "restored" => "",
+        "agent" => "\uE945",
         _ => "",
     };
 }
@@ -295,4 +306,29 @@ public sealed record SpaceTheme(string[] Stops, ThemeMode Mode, string Base, dou
     public double Strength(bool isWash, bool isDark) => isWash
         ? Intensity * (isDark ? 0.55 : 0.7) * 0.22
         : (0.25 + 0.55 * Intensity) * (isDark ? 0.8 : 1);
+}
+
+public static class McpCommand
+{
+    public static string Windows(string executablePath) =>
+        $"claude mcp add openboard -- \"{executablePath}\" mcp";
+
+    public static string WslPath(string windowsPath)
+    {
+        var normalized = windowsPath.Replace('\\', '/');
+        if (normalized.Length >= 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':')
+        {
+            var drive = char.ToLowerInvariant(normalized[0]);
+            var rest = normalized.Length > 2 ? normalized[2..].TrimStart('/') : "";
+            return rest.Length == 0 ? $"/mnt/{drive}" : $"/mnt/{drive}/{rest}";
+        }
+        return normalized;
+    }
+
+    public static string Wsl(string executablePath)
+    {
+        var path = WslPath(executablePath);
+        var formatted = path.Contains(' ') ? $"\"{path}\"" : path;
+        return $"claude mcp add openboard -- {formatted} mcp";
+    }
 }

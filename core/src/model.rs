@@ -151,6 +151,21 @@ pub enum TaskKind {
     Improvement,
 }
 
+/// Where an agent is with a task. `Working` and `Blocked` hold it: no other agent can claim it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSession {
+    #[default]
+    #[serde(rename = "")]
+    None,
+    Working,
+    Blocked,
+    Idle,
+}
+
+/// The longest agent name, in characters.
+pub const MAX_AGENT_NAME: usize = 32;
+
 /// A time box for a project, from `start_date` to `end_date` inclusive (both `YYYY-MM-DD`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct Cycle {
@@ -224,6 +239,18 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// The agent that holds the task or held it last, like `claude`. Empty when no agent took it.
+    #[serde(default)]
+    pub agent: String,
+    /// What that agent is doing with it. Only `claim_task`, `release_task`, and `set_agent_session`
+    /// change these two fields.
+    #[serde(default)]
+    pub agent_session: AgentSession,
+    /// The key of the claim that holds the task: one agent session's, so two sessions with the same
+    /// name don't share a claim. `claim_task` makes it and hands it to that session only; empty when
+    /// nothing holds the task. Never exported: a claim in a file is stale.
+    #[serde(default, skip_serializing)]
+    pub agent_claim: String,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
@@ -444,6 +471,79 @@ impl FromSql for TaskKind {
         let text = value.as_str()?;
         Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown task type '{text}'").into()))
     }
+}
+
+impl AgentSession {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Working => "working",
+            Self::Blocked => "blocked",
+            Self::Idle => "idle",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "" => Some(Self::None),
+            "working" => Some(Self::Working),
+            "blocked" => Some(Self::Blocked),
+            "idle" => Some(Self::Idle),
+            _ => None,
+        }
+    }
+
+    /// Whether an agent in this session holds the task.
+    pub fn holds(self) -> bool {
+        matches!(self, Self::Working | Self::Blocked)
+    }
+}
+
+impl ToSql for AgentSession {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for AgentSession {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown agent session '{text}'").into()))
+    }
+}
+
+/// Most characters a claim key may have.
+pub const MAX_CLAIM_KEY: usize = 64;
+
+/// A claim key as given back by an agent: 1 to `MAX_CLAIM_KEY` letters, digits, dots, dashes, or
+/// underscores, compared as given.
+pub(crate) fn normalize_claim_key(value: &str) -> Result<String, CoreError> {
+    let key = value.trim();
+    let valid = !key.is_empty()
+        && key.chars().count() <= MAX_CLAIM_KEY
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !valid {
+        return Err(CoreError::invalid(format!(
+            "'{key}' is not a claim key: pass back the claim that claim_task returned."
+        )));
+    }
+    Ok(key.to_string())
+}
+
+/// An agent name in its stored form: trimmed and lowercase, 1 to `MAX_AGENT_NAME` letters, digits,
+/// dots, dashes, or underscores.
+pub(crate) fn normalize_agent(value: &str) -> Result<String, CoreError> {
+    let name = value.trim().to_lowercase();
+    let valid = !name.is_empty()
+        && name.chars().count() <= MAX_AGENT_NAME
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !valid {
+        return Err(CoreError::invalid(format!(
+            "'{}' is not an agent name: use 1 to {MAX_AGENT_NAME} letters, digits, '.', '-', or '_', like claude.",
+            value.trim()
+        )));
+    }
+    Ok(name)
 }
 
 pub(crate) fn validate_cycle_dates(start: &str, end: &str) -> Result<(), CoreError> {

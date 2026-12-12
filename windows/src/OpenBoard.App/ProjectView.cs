@@ -129,7 +129,7 @@ public sealed class ProjectView
                 break;
             case ProjectTab.WorkItems:
                 actions.Children.Add(LayoutMenu());
-                actions.Children.Add(FilterMenu());
+                actions.Children.Add(FilterControls());
                 actions.Children.Add(DisplayMenu());
                 actions.Children.Add(Ui.Button("Add work item", () => Model.BeginNewTask(), accent: true, glyph: "")
                     .Tip("Add work item (Ctrl+N)").Id("add-work-item"));
@@ -155,44 +155,156 @@ public sealed class ProjectView
         return button;
     }
 
-    private FrameworkElement FilterMenu()
+    private FrameworkElement FilterControls()
     {
-        var count = Model.KindFilter.Count + Model.PriorityFilter.Count + Model.LabelFilter.Count + (Model.ModuleFilter is null ? 0 : 1);
-        var button = new DropDownButton
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        bar.Children.Add(MultiFilter("Type", "\uE80A", "kind",
+            Names.Kinds.Select(kind => (kind.Title(), kind)),
+            () => Model.KindFilter, next => Model.KindFilter = next, enabled: true));
+        bar.Children.Add(FilterDivider());
+        bar.Children.Add(MultiFilter("Priority", "\uE904", "priority",
+            Names.Priorities.Select(priority => (priority.Title(), priority)),
+            () => Model.PriorityFilter, next => Model.PriorityFilter = next, enabled: true));
+        bar.Children.Add(FilterDivider());
+        bar.Children.Add(MultiFilter("Labels", "\uE8EC", "labels",
+            Model.Labels.Select(label => (label.Name, label.Id)),
+            () => Model.LabelFilter, next => Model.LabelFilter = next, enabled: Model.Labels.Count > 0, itemGroup: "label"));
+        bar.Children.Add(FilterDivider());
+        bar.Children.Add(ModuleFilterButton());
+
+        return new Border
         {
-            Content = Ui.Row(8, Ui.Icon("", 14), Ui.Text(count == 0 ? "Filters" : $"Filters ({count})")),
-        }.Tip("Filters").Id("filter-menu");
+            Child = bar,
+            Padding = new Thickness(3, 2, 3, 2),
+            CornerRadius = new CornerRadius(4),
+            Background = Ui.CardBackground,
+            BorderBrush = Ui.CardStroke,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+        }.Id("filter-controls", "Filters");
+    }
+
+    private static FrameworkElement FilterDivider() => new Border
+    {
+        Width = 1,
+        Height = 16,
+        Background = Ui.Divider,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(1, 0, 1, 0),
+    };
+
+    private Button MultiFilter<T>(string title, string glyph, string id, IEnumerable<(string Title, T Value)> options,
+        Func<HashSet<T>> currentSelection, Action<HashSet<T>> apply, bool enabled, string? itemGroup = null)
+    {
+        var group = itemGroup ?? id;
+        var active = currentSelection().Count > 0;
+        var button = FilterButton(title, glyph, id, active, enabled);
+        if (!enabled) return button;
+
+        var flyout = FilterFlyout();
+        var list = Ui.Column(2);
+        Button clear = null!;
+        void SyncClear() => clear.IsEnabled = currentSelection().Count > 0;
+
+        foreach (var (optionTitle, value) in options)
+        {
+            var check = new CheckBox { Content = optionTitle, IsChecked = currentSelection().Contains(value), MinHeight = 30 }
+                .Id($"filter-{group}-{value?.ToString()?.ToLowerInvariant()}");
+            check.Click += (_, _) =>
+            {
+                var selection = new HashSet<T>(currentSelection());
+                if (check.IsChecked == true) selection.Add(value);
+                else selection.Remove(value);
+                apply(selection);
+                SyncClear();
+            };
+            list.Children.Add(check);
+        }
+
+        clear = Ui.Button("Clear filter", () =>
+        {
+            apply(new HashSet<T>());
+            flyout.Hide();
+        }, glyph: "\uE894").Id($"filter-{id}-clear");
+        clear.IsEnabled = active;
+
+        var viewport = Ui.Scroll(list);
+        viewport.MaxHeight = 320;
+        var panel = Ui.Column(10, Ui.BodyStrong(title), viewport, new Border { Height = 1, Background = Ui.Divider }, clear);
+        panel.Width = 220;
+        flyout.Content = panel.Id($"filter-{id}-panel", $"{title} filter");
+        button.Flyout = flyout;
+        return button;
+    }
+
+    private Button ModuleFilterButton()
+    {
+        var enabled = Model.Modules.Count > 0;
+        var active = Model.ModuleFilter is not null;
+        var button = FilterButton("Module", "\uE7B8", "module", active, enabled);
+        if (!enabled) return button;
+
+        var flyout = FilterFlyout();
+        var list = Ui.Column(2);
+        Button clear = null!;
+        void SyncClear() => clear.IsEnabled = Model.ModuleFilter is not null;
+
+        void AddOption(string label, string? moduleId, string optionId)
+        {
+            var radio = new RadioButton
+            {
+                Content = label,
+                GroupName = "filter-module-group",
+                IsChecked = Equals(Model.ModuleFilter, moduleId),
+                MinHeight = 30,
+            }.Id(optionId);
+            radio.Click += (_, _) =>
+            {
+                Model.ModuleFilter = moduleId;
+                SyncClear();
+            };
+            list.Children.Add(radio);
+        }
+
+        AddOption("Any module", null, "filter-module-any");
+        foreach (var module in Model.Modules) AddOption(module.Name, module.Id, $"filter-module-{module.Id}");
+
+        clear = Ui.Button("Clear filter", () =>
+        {
+            Model.ModuleFilter = null;
+            flyout.Hide();
+        }, glyph: "\uE894").Id("filter-module-clear");
+        clear.IsEnabled = active;
+
+        var viewport = Ui.Scroll(list);
+        viewport.MaxHeight = 320;
+        var panel = Ui.Column(10, Ui.BodyStrong("Module"), viewport, new Border { Height = 1, Background = Ui.Divider }, clear);
+        panel.Width = 220;
+        flyout.Content = panel.Id("filter-module-panel", "Module filter");
+        button.Flyout = flyout;
+        return button;
+    }
+
+    private static Button FilterButton(string title, string glyph, string id, bool active, bool enabled)
+    {
+        var icon = Ui.Icon(glyph, 13, active ? Ui.Accent : (enabled ? Ui.TextPrimary : Ui.TextTertiary));
+        return new Button
+        {
+            Content = icon,
+            Padding = new Thickness(8, 5, 8, 5),
+            MinWidth = 30,
+            MinHeight = 26,
+            CornerRadius = new CornerRadius(3),
+            BorderThickness = new Thickness(0),
+            Background = active ? Ui.Solid(Ui.AccentColor with { A = 0x24 }) : Ui.Transparent,
+            IsEnabled = enabled,
+        }.Tip($"Filter by {title.ToLowerInvariant()}").Id($"filter-{id}", $"{title} filter");
+    }
+
+    private Flyout FilterFlyout()
+    {
         var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft, ShowMode = FlyoutShowMode.Standard };
         if (Ui.UsesTintedOverlays) flyout.FlyoutPresenterStyle = Ui.OverlayStyle<FlyoutPresenter>();
-        var sections = Ui.Column(14);
-        AddSection("Type", Names.Kinds.Select(kind => FilterChoice(kind.Title(), "kind", kind,
-            () => Model.KindFilter, next => Model.KindFilter = next)));
-        AddSection("Priority", Names.Priorities.Select(priority => FilterChoice(priority.Title(), "priority", priority,
-            () => Model.PriorityFilter, next => Model.PriorityFilter = next)));
-        if (Model.Labels.Count > 0)
-        {
-            AddSection("Labels", Model.Labels.Select(label => FilterChoice(label.Name, "label", label.Id,
-                () => Model.LabelFilter, next => Model.LabelFilter = next)));
-        }
-        if (Model.Modules.Count > 0)
-        {
-            var module = new ComboBox { Header = "Module", HorizontalAlignment = HorizontalAlignment.Stretch }.Id("filter-module");
-            module.Items.Add(new ComboBoxItem { Content = "Any module" });
-            foreach (var item in Model.Modules) module.Items.Add(new ComboBoxItem { Content = item.Name, Tag = item.Id });
-            module.SelectedItem = module.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, Model.ModuleFilter)) ?? module.Items[0];
-            module.SelectionChanged += (_, _) => Model.ModuleFilter = (module.SelectedItem as ComboBoxItem)?.Tag as string;
-            sections.Children.Add(module);
-        }
-        var clear = Ui.Button("Clear filters", () =>
-        {
-            Model.ClearFilters();
-            flyout.Hide();
-        }, glyph: "").Id("filter-clear");
-        var viewport = Ui.Scroll(sections);
-        viewport.MaxHeight = 420;
-        var panel = Ui.Column(12, Ui.BodyStrong("Filters"), viewport, clear);
-        panel.Width = 268;
-        flyout.Content = panel.Id("filter-panel", "Board filters");
         flyout.Opening += (_, _) => openFilter = flyout;
         flyout.Closed += (_, _) =>
         {
@@ -200,29 +312,7 @@ public sealed class ProjectView
             openFilter = null;
             shell.Invalidate();
         };
-        button.Flyout = flyout;
-        return button;
-
-        void AddSection(string title, IEnumerable<CheckBox> options)
-        {
-            var group = Ui.Column(2, Ui.BodyStrong(title));
-            foreach (var option in options) group.Children.Add(option);
-            sections.Children.Add(group);
-        }
-    }
-
-    private static CheckBox FilterChoice<T>(string title, string group, T value, Func<HashSet<T>> currentSelection, Action<HashSet<T>> apply)
-    {
-        var check = new CheckBox { Content = title, IsChecked = currentSelection().Contains(value), MinHeight = 30 }
-            .Id($"filter-{group}-{value?.ToString()?.ToLowerInvariant()}");
-        check.Click += (_, _) =>
-        {
-            var selection = new HashSet<T>(currentSelection());
-            if (check.IsChecked == true) selection.Add(value);
-            else selection.Remove(value);
-            apply(selection);
-        };
-        return check;
+        return flyout;
     }
 
     private FrameworkElement DisplayMenu()
@@ -414,6 +504,7 @@ public sealed class ProjectView
         var chips = Ui.Row(6);
         if (Model.ModuleOf(task) is { } module) chips.Children.Add(Parts.ModuleChip(module));
         foreach (var label in Model.LabelsOf(task)) chips.Children.Add(Parts.LabelChip(label));
+        if (task.AgentSession.Holds()) chips.Children.Add(Parts.AgentChip(task));
         var grid = Ui.Columns("auto,auto,auto,*,auto,auto",
             Parts.PriorityIcon(task.Priority).Width(18).Margin(0, 0, 8, 0),
             Parts.KindIcon(task.Kind, 14).Margin(0, 0, 10, 0),

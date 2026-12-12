@@ -105,6 +105,12 @@ struct PaletteCommand: Identifiable {
                     $0.requestDelete(task)
                 },
             ]
+            if task.agentSession.holds {
+                commands.append(PaletteCommand(id: "task-release", title: "Release \(id) from \(task.agent)",
+                                               symbol: "sparkles", shortcut: "⌥⌘L", keywords: "agent claim unclaim") {
+                    $0.releaseTask(task)
+                })
+            }
             for lane in model.lanes(forProject: task.projectId) where lane.id != task.laneId {
                 commands.append(PaletteCommand(id: "task-lane-\(lane.id)", title: "Move \(id) to \(lane.name)",
                                                symbol: lane.status.symbol, keywords: "status lane") {
