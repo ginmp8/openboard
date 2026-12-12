@@ -76,4 +76,24 @@ final class BoardDropLayoutTests: XCTestCase {
         XCTAssertNil(geometry.cards["task"])
     }
 
+    @MainActor func testContentTranslationPreservesLayoutAndDestinationOwnership() async {
+        let geometry = BoardGeometry()
+        let source = UUID(), destination = UUID()
+        let local = CGRect(x: 0, y: 180, width: 240, height: 80)
+        geometry.measureContentOrigin(CGPoint(x: 20, y: 100), laneID: "source")
+        geometry.measureCard("task", owner: source, frame: local, laneID: "source")
+        XCTAssertEqual(geometry.cards["task"], local.offsetBy(dx: 20, dy: 100))
+        // Scroll and horizontal board movement change only the lane translation.
+        geometry.measureContentOrigin(CGPoint(x: -30, y: -250), laneID: "source")
+        XCTAssertEqual(geometry.cards["task"], local.offsetBy(dx: -30, dy: -250))
+        geometry.measureContentOrigin(CGPoint(x: 270, y: 80), laneID: "destination")
+        geometry.measureCard("task", owner: destination, frame: local, laneID: "destination")
+        geometry.measureContentOrigin(CGPoint(x: -30, y: -500), laneID: "source")
+        XCTAssertEqual(geometry.cards["task"], local.offsetBy(dx: 270, dy: 80))
+        geometry.removeCard("task", owner: source)
+        XCTAssertEqual(geometry.cards["task"], local.offsetBy(dx: 270, dy: 80))
+        geometry.measureContentOrigin(CGPoint(x: 270, y: -40), laneID: "destination")
+        XCTAssertEqual(geometry.cards["task"], local.offsetBy(dx: 270, dy: -40))
+    }
+
 }

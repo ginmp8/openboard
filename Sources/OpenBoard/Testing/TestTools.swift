@@ -26,10 +26,11 @@ extension View {
         #if TEST_TOOLS
         task { await SnapshotRunner.runIfRequested(model: model) }
             .task { await StressRunner.runIfRequested(model: model) }
+            .task { await DragProfile.runIfRequested(model: model) }
         #else
         task {
             let environment = ProcessInfo.processInfo.environment
-            for variable in ["APP_SNAPSHOT", "APP_STRESS"] where environment[variable] != nil {
+            for variable in ["APP_SNAPSHOT", "APP_STRESS", "APP_DRAG_PROFILE"] where environment[variable] != nil {
                 TestTools.unavailable(variable)
             }
         }

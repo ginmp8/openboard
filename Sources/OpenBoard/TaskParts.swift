@@ -61,6 +61,14 @@ struct TaskCard: View {
     @AppStorage(SettingKey.cardStyle) private var style: SurfaceStyle = .glass
     @ViewState private var isHovered = false
 
+    private var compositesGlassContent: Bool {
+        #if TEST_TOOLS
+        CardRasterExperiment.glassEnabled
+        #else
+        true
+        #endif
+    }
+
     private var isDone: Bool {
         task.status == .done
     }
@@ -78,6 +86,9 @@ struct TaskCard: View {
     }
 
     var body: some View {
+        #if TEST_TOOLS
+        let _ = { if DragProfile.active { DragProfile.taskBodies += 1 } }()
+        #endif
         VStack(alignment: .leading, spacing: density.spacing) {
             if showsID {
                 HStack(spacing: 6) {
@@ -132,10 +143,29 @@ struct TaskCard: View {
             }
         }
         .padding(density.padding)
+        .modifier(CardContentCompositing(isEditing: isRenaming || style != .glass || !compositesGlassContent))
         .modifier(CardSurface(style: style, isSelected: isSelected, isHovered: isHovered))
+        .modifier(CardContentCompositing(isEditing: isRenaming || style == .glass))
         .contentShape(RoundedRectangle(cornerRadius: Board.cardCorner, style: .continuous))
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+/// Flatten the solid card, or only the contents of a glass card, while its row moves.
+/// Native glass and editors stay outside drawingGroup, which cannot render AppKit-backed views.
+private struct CardContentCompositing: ViewModifier {
+    let isEditing: Bool
+    private var enabled: Bool {
+        #if TEST_TOOLS
+        CardRasterExperiment.enabled
+        #else
+        true
+        #endif
+    }
+    func body(content: Content) -> some View {
+        if enabled && !isEditing { content.drawingGroup() }
+        else { content }
     }
 }
 
